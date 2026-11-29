@@ -270,6 +270,39 @@ const ARCHETYPE_JA = {
 "Primite": "原石", "Sinful Spoils": "罪宝", "Infinitrack": "無限起動",
 "Rescue-ACE": "R-ACE", "Dododo": "ドドド", "Shining Sarcophagus": "光の黄金櫃",
 "Predap": "捕食植物", "Prophecy": "魔導",
+/* 以下は収録カードの日本語名から確認できたカテゴリ名（2026-11-29、公式DB照合） */
+"Mermail": "水精鱗", "Archfiend": "デーモン", "Lightsworn": "ライトロード",
+"Shaddoll": "シャドール", "Monarch": "帝王", "Hole": "落とし穴",
+"Chaos": "カオス", "Laval": "ラヴァル", "Dragunity": "ドラグニティ",
+"Junk": "ジャンク", "Amazoness": "アマゾネス", "Ice Barrier": "氷結界",
+"Infernity": "インフェルニティ", "Radiant Typhoon": "絢嵐",
+"Magical Musket": "魔弾", "Genex": "ジェネクス", "Gem-": "ジェム",
+"Lswarm": "ヴェルズ", "Darklord": "堕天使", "Superheavy": "超重武者",
+"Photon": "フォトン", "Nekroz": "影霊衣", "World Legacy": "星遺物",
+"Performapal": "EM", "Performage": "Em", "Ursarctic": "ベアルクティ",
+"Rokket": "ヴァレット", "Dominus": "霊王", "Ritual Beast": "霊獣",
+"Speedroid": "スピードロイド", "Code Talker": "コード・トーカー",
+"Prank-Kids": "プランキッズ", "Madolche": "マドルチェ",
+"Abyss Actor": "魔界劇団", "Watt": "エレキ", "Gusto": "ガスタ",
+"Wind-Up": "ゼンマイ", "Materiactor": "マテリアクトル", "Naturia": "ナチュル",
+"Ghostrick": "ゴーストリック", "Chronomaly": "先史遺産",
+"Thunder Dragon": "サンダー・ドラゴン", "Goblin": "百鬼羅刹",
+"Icejade": "氷水", "Gimmick Puppet": "ギミック・パペット",
+"Crystal Beast": "宝玉獣", "Gouki": "剛鬼", "Tearlaments": "ティアラメンツ",
+"Bujin": "武神", "Mayakashi": "魔妖", "Danger!": "未界域",
+"Gishki": "リチュア", "Mannadium": "マナドゥム", "Virtual World": "電脳堺",
+"Tri-Brigade": "鉄獣戦線", "Charmer": "霊使い", "Six Samurai": "六武衆",
+"Crystron": "水晶機巧", "Drytron": "竜輝巧", "Trickstar": "トリックスター",
+"Phantasm": "幻魔", "with Eyes of Blue": "青き眼", "Mulcharmy": "マルチャミー",
+"Ragnaraika": "蕾禍", "Stardust": "スターダスト", "Constellar": "セイクリッド",
+"Magikey": "魔鍵", "Dinomorphia": "ダイノルフィア", "Masked HERO": "M・HERO",
+"Kaiju": "壊獣", "GMX": "GMX", "Odd-Eyes": "オッドアイズ", "T.G.": "TG",
+"Crusadia": "パラディオン", "Adamancipator": "魔救", "Frightfur": "デストーイ",
+"Infernoid": "インフェルノイド", "Power Patron": "獄神",
+"Theorealize": "テオリアライズ", "Mimighoul": "ミミグル",
+"Regenesis": "リジェネシス", "Ryu-Ge": "竜華", "Sangen": "燦幻",
+"Eldlich": "エルドリッチ", "Centur-Ion": "センチュリオン",
+"K9": "K９", "Maliss": "M∀LICE",
 };
 function archetypeName(archEn) {
 if (!archEn) return "";
@@ -351,7 +384,7 @@ if (url) { nameEl.href = url; nameEl.target = "_blank"; nameEl.rel = "noopener";
 nameWrap.appendChild(nameEl);
 const meta = document.createElement("span");
 meta.className = "card-meta";
-meta.textContent = t.frame[card.f] + (card.a? " ・ " + card.a: "") + (card.atk!= null? " ・ ATK " + card.atk: "");
+meta.textContent = t.frame[card.f] + (card.a? " ・ " + archetypeName(card.a): "") + (card.atk!= null? " ・ ATK " + card.atk: "");
 nameWrap.appendChild(meta);
 const copies = document.createElement("span");
 copies.className = "copies";
