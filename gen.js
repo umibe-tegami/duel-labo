@@ -1,5 +1,6 @@
 /* デュエルラボ 生成エンジン
  * ゲージ(0-100): weird=奇妙さ / gachi=ネタ↔ガチ / cohesion=テーマのまとまり / romance=ロマン度
+ * 方式: generate=ゲージで組む / generateMix=テーマがっちゃんこ / generateTheme=テーマで組む（テーマ固定＋ゲージ調整）
  * ブラウザでは window.DuelGen、Nodeでは module.exports として使う。
  * 同名上限は現行MD禁止・制限（2026-11-05発効、data.ban）に従う:
  * 禁止0枚（プールから除外済み）/ 制限1枚 / 準制限2枚 / 無制限3枚。
@@ -65,13 +66,18 @@
     return pool[pool.length - 1];
   }
 
-  function generate(data, gauges, seed) {
+  function generate(data, gauges, seed, fixedThemeId) {
     const rng = mulberry32(seed == null ? (Math.random() * 2 ** 31) | 0 : seed);
     const cards = data.cards;
     const weird = gauges.weird / 100, gachi = gauges.gachi / 100;
     const cohesion = gauges.cohesion / 100, romance = gauges.romance / 100;
 
-    const theme = pickWeightedTheme(data.themes, gauges.gachi, rng);
+    // テーマ固定モード（generateTheme）では選出を固定テーマに差し替える。
+    // それ以外のパイプラインはゲージ方式と完全に共用する。
+    const fixedTheme = fixedThemeId
+      ? data.themes.find((t) => t.id === fixedThemeId)
+      : null;
+    const theme = fixedTheme || pickWeightedTheme(data.themes, gauges.gachi, rng);
 
     /* ---------- メインデッキ 40枚 ---------- */
     const main = new Map(); // id -> copies
@@ -101,8 +107,17 @@
     const coreMax = theme.cm.reduce((s, id) => s + capFor(data, id), 0);
 
     // 出張エンジン（まとまりとガチさがある時だけ、予算内）
-    const coreBudget = Math.round(lerp(10, 33, cohesion));
-    if (theme.en_packages && theme.en_packages.length && cohesion > 0.25 && rng() < 0.75) {
+    // テーマ固定モードでは「純度」の裏返しとして、まとまりが低いほど入る確率を上げる。
+    // さらにテーマ固定モードでは、核の予算自体をガチ度で絞る（組み方の本気度）。
+    // 緩く組むと核の充足度が下がり、診断スコアもテーマの格から下がっていく。
+    const coreBudgetBase = Math.round(lerp(10, 33, cohesion));
+    const coreBudget = fixedTheme
+      ? Math.max(4, Math.round(coreBudgetBase * lerp(0.4, 1, gachi)))
+      : coreBudgetBase;
+    const engineOk = fixedTheme
+      ? rng() < Math.max(0, 0.9 - cohesion)
+      : cohesion > 0.25 && rng() < 0.75;
+    if (theme.en_packages && theme.en_packages.length && engineOk) {
       const pkg = theme.en_packages[Math.floor(rng() * theme.en_packages.length)];
       for (const id of pkg) engineCopies += addMain(id, copiesFor(false));
     }
@@ -110,6 +125,23 @@
     for (const id of shuffled(theme.cm, rng)) {
       if (coreCopies + engineCopies >= coreBudget) break;
       coreCopies += addMain(id, copiesFor(true));
+    }
+
+    // テーマ固定モードのみ：まとまりが低いほど他テーマの核が混ざる（混ぜ物枠）。
+    // 純構築（まとまり100）では一切混ざらない。表示上は「テーマ外」に合算する。
+    let splashCopies = 0;
+    if (fixedTheme) {
+      const splashTarget = Math.round((1 - cohesion) * 14);
+      if (splashTarget > 0) {
+        const others = shuffled(data.themes.filter((t) => t.id !== theme.id), rng);
+        for (const t of others) {
+          if (splashCopies >= splashTarget || mainTotal >= 40) break;
+          for (const id of shuffled(t.cm, rng)) {
+            if (splashCopies >= splashTarget || mainTotal >= 40) break;
+            splashCopies += addMain(id, rng() < 0.4 ? 2 : 1);
+          }
+        }
+      }
     }
 
     // 残り枠を「奇妙さ」で 汎用 vs テーマ外 に分配
@@ -200,7 +232,10 @@
     const coreTotal = coreCopies + engineCopies;
     const coreSat = Math.min(1, coreTotal / Math.max(1, Math.min(26, coreMax)));
     const weirdShare = weirdCopies / 40;
-    let score = theme.g * (0.3 + 0.7 * coreSat) - weirdShare * 55 - romance * weirdShare * 12;
+    // 混ぜ物（他テーマの核）は本物のカードなので、混沌プールより軽い減点にする。
+    // ゲージ方式では splashCopies は常に0で、従来の計算と一致する。
+    const splashShare = splashCopies / 40;
+    let score = theme.g * (0.3 + 0.7 * coreSat) - weirdShare * 55 - splashShare * 25 - romance * weirdShare * 12;
     score = Math.max(0, Math.min(100, Math.round(score)));
 
     const toList = (map) => [...map.entries()]
@@ -208,16 +243,33 @@
       .sort((a, b) => b.n - a.n || a.id - b.id);
 
     return {
-      mode: "gauge",
+      mode: fixedTheme ? "theme" : "gauge",
       theme: { id: theme.id, en: theme.en, ja: theme.ja, g: theme.g },
       coreIds: theme.cm.slice(),
       main: toList(main), extra: toList(extra),
+      sat: coreSat,
       stats: {
-        core: coreCopies + engineCopies, generic: genericCopies, weird: weirdCopies,
+        core: coreCopies + engineCopies, generic: genericCopies,
+        weird: weirdCopies + splashCopies, splash: splashCopies,
         exCore, exGeneric, exWeird,
       },
       score,
     };
+  }
+
+  /* ---------- テーマで組む（テーマ固定＋ゲージ調整） ----------
+   * テーマ選出だけを固定に差し替え、残りはゲージ方式のパイプラインを共用する。
+   * ゲージの効き方（テーマ固定の文脈）:
+   *   ネタ↔ガチ = そのテーマの組み方の本気度（核の積み方・充足度に効く。テーマ自体の格は変えない）
+   *   まとまり   = 純度（高いほど純構築、低いほど出張エンジンと他テーマの混ざりが増える）
+   *   奇妙さ     = テーマ外の飛び道具（従来どおり）
+   *   ロマン度   = 大型モンスター寄りの選択（従来どおり）
+   * 診断スコアは theme.g（テーマの格）が上限になる式のため、弱いテーマを
+   * 本気で組んでもスコアは格相応にしかならず、強いテーマを緩く組めば下がる。 */
+  function generateTheme(data, themeId, gauges, seed) {
+    const theme = (data.themes || []).find((t) => t.id === themeId);
+    if (!theme) return null;
+    return generate(data, gauges, seed, themeId);
   }
 
   /* ---------- がっちゃんこ（テーマ複合）生成 ----------
@@ -394,7 +446,7 @@
     };
   }
 
-  const api = { generate, generateMix, drawHand, simulate, mulberry32 };
+  const api = { generate, generateMix, generateTheme, drawHand, simulate, mulberry32 };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.DuelGen = api;
 })(typeof window !== "undefined" ? window : globalThis);

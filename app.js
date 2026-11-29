@@ -8,7 +8,12 @@ tagline: "ゲージで趣向を調整して、デッキを自動生成する実�
 unofficial: "非公式ファンツールです。マスターデュエル（現環境）対応。カードのイラストは使用していません。",
 format: "フォーマット", soon: "準備中", soon2: "準備中", soon3: "準備中",
 era_now: "現環境", era_preset: "時代プリセット",
-mode: "構築方式", mode_gauge: "ゲージで組む", mode_mix: "テーマがっちゃんこ",
+mode: "構築方式", mode_gauge: "ゲージで組む", mode_mix: "テーマがっちゃんこ", mode_theme: "テーマで組む",
+theme_title: "テーマで組む",
+theme_note: "テーマを1つ選んで固定し、下のゲージで組み方を調整します。ガチ＝そのテーマの組み方の本気度、まとまり＝純度（低いほど出張や他テーマが混ざります）。弱いテーマを本気で組む、といった遊びにどうぞ。",
+theme_warn: "テーマを1つ選んでください",
+generate_theme: "このテーマで生成",
+comment_theme_weak: "弱いテーマの本気構築。格はテーマなりでも、組みは限界まで詰めてある。",
 gauges: "ゲージ",
 g_weird: "奇妙さ", g_weird_l: "まとも", g_weird_r: "混沌",
 g_gachi: "ネタ ↔ ガチ", g_gachi_l: "ネタ", g_gachi_r: "ガチ",
@@ -49,7 +54,12 @@ tagline: "Tune the gauges, generate a deck. A little laboratory for deck ideas."
 unofficial: "Unofficial fan tool for Yu-Gi-Oh! Master Duel (current format). No card artwork is used.",
 format: "Format", soon: "Soon", soon2: "Soon", soon3: "Soon",
 era_now: "Current", era_preset: "Era presets",
-mode: "Build mode", mode_gauge: "Gauges", mode_mix: "Theme Mashup",
+mode: "Build mode", mode_gauge: "Gauges", mode_mix: "Theme Mashup", mode_theme: "Single Theme",
+theme_title: "Build One Theme",
+theme_note: "Lock in one theme, then tune how it's built with the gauges below. Seriousness = how hard the build tries with that theme; cohesion = purity (lower mixes in engines and other themes). Perfect for building a weak theme all-out.",
+theme_warn: "Pick a theme",
+generate_theme: "Build this theme",
+comment_theme_weak: "A weak theme, built all-out. The ceiling is the theme's — the build itself is maxed.",
 gauges: "Gauges",
 g_weird: "Weirdness", g_weird_l: "Sane", g_weird_r: "Chaos",
 g_gachi: "Joke ↔ Serious", g_gachi_l: "Joke", g_gachi_r: "Serious",
@@ -92,6 +102,7 @@ let data = null;
 let lastResult = null;
 let lastSim = null;
 let mode = "gauge";
+let singleThemeId = null;  // テーマで組む: 固定するテーマ (未選択は null)
 const selectedThemes = []; // theme ids, in selection order (max 3)
 const themeWeights = {};   // theme id -> weight slider value (default 50)
 
@@ -129,7 +140,8 @@ if (typeof t[key] === "string") el.placeholder = t[key];
 $("lang-ja").classList.toggle("active", lang === "ja");
 $("lang-en").classList.toggle("active", lang === "en");
 document.documentElement.lang = lang === "ja"? "ja": "en";
-if (data) { renderThemeList(); renderSelected(); }
+if (data) { renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); }
+refreshGenerateBtn();
 if (lastResult) renderResult(lastResult);
 }
 
@@ -199,6 +211,15 @@ for (const id of hand) counts.set(id, (counts.get(id) || 0) + 1);
 renderList($("hand-list"), [...counts.entries()].map(([id, n]) => ({ id, n })));
 }
 
+function commentFor(r) {
+const t = I18N[lang];
+// テーマ固定で弱いテーマを限界まで組んだ場合は、スコア帯のコメントではなく
+// 「弱いテーマの本気構築」と分かる専用コメントにする（スコア自体は格相応のまま）。
+if (r.mode === "theme" && r.sat >= 0.8 && r.theme.g < 40) return t.comment_theme_weak;
+const band = r.score >= 80? 4: r.score >= 60? 3: r.score >= 40? 2: r.score >= 20? 1: 0;
+return t.comments[band];
+}
+
 function renderResult(r) {
 const t = I18N[lang];
 lastResult = r;
@@ -212,8 +233,7 @@ $("d-theme").textContent = themeName(theme || r.theme);
 $("d-score").textContent = t.score_label(r.score);
 $("meter-marker").style.left = r.score + "%";
 $("meter-fill").style.transform = "scaleX(" + (1 - r.score / 100) + ")";
-const band = r.score >= 80? 4: r.score >= 60? 3: r.score >= 40? 2: r.score >= 20? 1: 0;
-$("d-comment").textContent = t.comments[band];
+$("d-comment").textContent = commentFor(r);
 if (r.stats.themeCounts) {
 const parts = r.stats.themeCounts
 .filter((tc) => tc.n > 0)
@@ -243,7 +263,7 @@ themeLabel = themeName(theme || r.theme);
 }
 lines.push((lang === "ja"? "": "[Duel Lab] ") +
 t.theme + ": " + themeLabel + " / " + t.score_label(r.score));
-lines.push(t.comments[r.score >= 80? 4: r.score >= 60? 3: r.score >= 40? 2: r.score >= 20? 1: 0]);
+lines.push(commentFor(r));
 if (lastSim) lines.push(t.sim_line({
 starter: lastSim.starterRate, brick: lastSim.brickRate,
 coreCopies: lastSim.coreCopies, trials: lastSim.trials,
@@ -262,15 +282,82 @@ return lines.join("\n");
 }
 
 /* ---------- 構築方式の切り替え ---------- */
+function refreshGenerateBtn() {
+const t = I18N[lang];
+$("generate").textContent = mode === "theme" ? t.generate_theme : t.generate;
+$("generate").disabled = mode === "theme" && !singleThemeId;
+}
 function setMode(next) {
 mode = next;
 $("mode-gauge-btn").classList.toggle("active", mode === "gauge");
 $("mode-mix-btn").classList.toggle("active", mode === "mix");
-$("panel-gauge").classList.toggle("hidden", mode !== "gauge");
+$("mode-theme-btn").classList.toggle("active", mode === "theme");
+// ゲージパネルは「ゲージで組む」と「テーマで組む」で共用する
+$("panel-gauge").classList.toggle("hidden", mode === "mix");
 $("panel-mix").classList.toggle("hidden", mode !== "mix");
+$("panel-theme").classList.toggle("hidden", mode !== "theme");
+refreshGenerateBtn();
 }
 $("mode-gauge-btn").addEventListener("click", () => setMode("gauge"));
 $("mode-mix-btn").addEventListener("click", () => setMode("mix"));
+$("mode-theme-btn").addEventListener("click", () => setMode("theme"));
+
+/* ---------- テーマで組む：テーマ単一選択 ---------- */
+function renderThemeList1() {
+if (!data) return;
+const q = ($("theme-search-1").value || "").trim().toLowerCase();
+const list = $("theme-list-1");
+list.innerHTML = "";
+const sorted = data.themes.slice().sort((a, b) => b.g - a.g || themeName(a).localeCompare(themeName(b)));
+for (const theme of sorted) {
+const name = themeName(theme);
+if (q && !name.toLowerCase().includes(q) && !theme.en.toLowerCase().includes(q)) continue;
+const btn = document.createElement("button");
+btn.type = "button";
+btn.className = "theme-item" + (singleThemeId === theme.id ? " selected" : "");
+const nameEl = document.createElement("span");
+nameEl.className = "theme-item-name";
+nameEl.textContent = name;
+const gEl = document.createElement("span");
+gEl.className = "theme-item-g";
+gEl.textContent = I18N[lang].score_label(theme.g);
+btn.append(nameEl, gEl);
+btn.addEventListener("click", () => pickSingleTheme(theme.id));
+list.appendChild(btn);
+}
+}
+function pickSingleTheme(id) {
+singleThemeId = singleThemeId === id ? null : id;
+renderThemeList1();
+renderSelected1();
+refreshGenerateBtn();
+}
+function renderSelected1() {
+const t = I18N[lang];
+const wrap = $("theme-selected-1");
+wrap.innerHTML = "";
+const theme = singleThemeId ? themeById(singleThemeId) : null;
+if (theme) {
+const row = document.createElement("div");
+row.className = "selected-row";
+const nameEl = document.createElement("span");
+nameEl.className = "selected-name";
+nameEl.textContent = themeName(theme);
+const gEl = document.createElement("span");
+gEl.className = "selected-share";
+gEl.textContent = t.score_label(theme.g);
+const rm = document.createElement("button");
+rm.type = "button";
+rm.className = "selected-remove";
+rm.textContent = "×";
+rm.setAttribute("aria-label", "remove");
+rm.addEventListener("click", () => pickSingleTheme(theme.id));
+row.append(nameEl, gEl, rm);
+wrap.appendChild(row);
+}
+$("theme-warn").classList.toggle("hidden", !!theme);
+}
+$("theme-search-1").addEventListener("input", renderThemeList1);
 
 /* ---------- がっちゃんこ：テーマ選択 ---------- */
 function renderThemeList() {
@@ -377,7 +464,14 @@ const g = {
 weird: Number(gauges.weird.value), gachi: Number(gauges.gachi.value),
 cohesion: Number(gauges.cohesion.value), romance: Number(gauges.romance.value),
 };
-const r = DuelGen.generate(data, g);
+let r;
+if (mode === "theme") {
+if (!singleThemeId) return;
+r = DuelGen.generateTheme(data, singleThemeId, g);
+} else {
+r = DuelGen.generate(data, g);
+}
+if (!r) return;
 renderResult(r);
 $("result").scrollIntoView({ behavior: "smooth", block: "start"});
 });
@@ -411,6 +505,6 @@ $("copy-done").classList.remove("hidden");
 
 fetch("data.json")
 .then((res) => res.json())
-.then((d) => { data = d; renderThemeList(); renderSelected(); })
+.then((d) => { data = d; renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); })
 .catch(() => { $("generate").textContent = "data load error"; });
 })();
