@@ -256,6 +256,7 @@ updateBanNote();
 }
 $("era-current-btn").addEventListener("click", () => { eraListOpen = false; setEra(null); });
 $("era-preset-btn").addEventListener("click", () => {
+if (!erasDoc) { loadEras(); return; }
 eraListOpen = !eraListOpen;
 renderEraUI();
 });
@@ -755,13 +756,29 @@ ta.remove();
 $("copy-done").classList.remove("hidden");
 });
 
-fetch("data.json")
-.then((res) => res.json())
+const APP_VER = "20261130-2";
+function fetchJson(url, retries) {
+return fetch(url + "?v=" + APP_VER, retries < 2 ? { cache: "reload" } : undefined)
+.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
+.catch((e) => {
+if (retries > 0) return new Promise((r) => setTimeout(r, 1200)).then(() => fetchJson(url, retries - 1));
+throw e;
+});
+}
+
+fetchJson("data.json", 2)
 .then((d) => { baseData = d; data = d; renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants(); updateBanNote(); })
 .catch(() => { $("generate").textContent = "data load error"; });
 
-fetch("eras.json")
-.then((res) => res.json())
-.then((d) => { erasDoc = d; $("era-preset-btn").disabled = false; renderEraUI(); })
-.catch(() => { /* 時代データが読めない場合は現環境のみで動作する */ });
+function loadEras() {
+fetchJson("eras.json", 2)
+.then((d) => { erasDoc = d; const b = $("era-preset-btn"); b.disabled = false; b.classList.remove("load-error"); renderEraUI(); })
+.catch(() => {
+const b = $("era-preset-btn");
+b.disabled = false;
+b.classList.add("load-error");
+b.querySelector("span").textContent = "時代プリセット（読込失敗・タップで再試行）";
+});
+}
+loadEras();
 })();

@@ -46,6 +46,7 @@ h1::after { content: "DUEL LAB"; display: block; font-size: 11px; color: var(--a
 
 /* ----- 時代プリセット ----- */
 .era-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+#era-preset-btn.load-error { opacity: 1; border-color: #c0392b; color: #e74c3c; }
 .era-item {
   display: flex; flex-direction: column; gap: 1px; text-align: left;
   background: var(--panel2); color: var(--text); border: 1px solid var(--line);
