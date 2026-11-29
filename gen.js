@@ -1,8 +1,8 @@
 /* デュエルラボ 生成エンジン
  * ゲージ(0-100): weird=奇妙さ / gachi=ネタ↔ガチ / cohesion=テーマのまとまり / romance=ロマン度
  * ブラウザでは window.DuelGen、Nodeでは module.exports として使う。
- * 同名上限は一律3枚（現行MD禁止・制限はデータ基盤に無いため、テーマ核と汎用は
- * 実デッキ由来＝適法な前提。その旨はUIとREADMEに明記）。
+ * 同名上限は現行MD禁止・制限（2026-11-05発効、data.ban）に従う:
+ * 禁止0枚（プールから除外済み）/ 制限1枚 / 準制限2枚 / 無制限3枚。
  */
 (function (global) {
   "use strict";
@@ -17,8 +17,14 @@
     };
   }
 
-  const CAP = 3;
   const lerp = (a, b, t) => a + (b - a) * t;
+
+  // そのカードの同名上限（禁止・制限リスト適用）。data.ban に無いカードは3枚。
+  function capFor(data, id) {
+    const b = data.ban;
+    if (b && b[id] != null) return b[id];
+    return 3;
+  }
 
   function shuffled(arr, rng) {
     const a = arr.slice();
@@ -30,20 +36,33 @@
   }
 
   function pickWeightedTheme(themes, target, rng) {
-    const sigma = 24;
+    // 極端側では選出プール自体を帯で絞る。
+    // ガチ100（最上域）: ティア1相当（ガチ度90以上）だけ。中位は混ざらない。
+    // ガチ90台: ティア1主体＋ティア2（80台）が少しだけ混ざる。
+    // ネタ10以下: ガチ度15以下に絞る。中間域はガウス分布のまま。
+    let pool = themes;
+    let sigma = 24;
+    let tier2Factor = 1;
+    if (target >= 100) { pool = themes.filter((t) => t.g >= 90); sigma = 5; }
+    else if (target >= 90) {
+      pool = themes.filter((t) => t.g >= 80); sigma = 8; tier2Factor = 0.45;
+    }
+    else if (target <= 10) { pool = themes.filter((t) => t.g <= 15); sigma = 7; }
+    if (!pool.length) pool = themes;
     let total = 0;
-    const weights = themes.map((t) => {
+    const weights = pool.map((t) => {
       const d = (t.g - target) / sigma;
-      const w = Math.exp(-d * d) * (0.7 + Math.min(t.cm.length, 12) / 20);
+      let w = Math.exp(-d * d) * (0.7 + Math.min(t.cm.length, 12) / 20);
+      if (tier2Factor !== 1 && t.g < 90) w *= tier2Factor;
       total += w;
       return w;
     });
     let r = rng() * total;
-    for (let i = 0; i < themes.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
       r -= weights[i];
-      if (r <= 0) return themes[i];
+      if (r <= 0) return pool[i];
     }
-    return themes[themes.length - 1];
+    return pool[pool.length - 1];
   }
 
   function generate(data, gauges, seed) {
@@ -60,20 +79,26 @@
     const addMain = (id, want) => {
       if (mainTotal >= 40 || want <= 0) return 0;
       const cur = main.get(id) || 0;
-      const n = Math.min(want, CAP - cur, 40 - mainTotal);
+      const n = Math.min(want, capFor(data, id) - cur, 40 - mainTotal);
       if (n <= 0) return 0;
       main.set(id, cur + n);
       mainTotal += n;
       return n;
     };
     const copiesFor = (strong) => {
-      // ガチ側ほどキーカードを3枚積む。ネタ側は1〜2枚で散らす。
+      // ガチ側ほどキーカードを上限まで積む（ガチ0.9以上では核は常時フル投入）。
+      // ネタ側は1〜2枚で散らす。実際の投入数は addMain/addExtra が制限でキャップする。
+      if (strong && gachi >= 0.9) return 3;
       const r = rng();
       if (strong) return r < 0.55 + 0.4 * gachi ? 3 : 2;
       return r < 0.45 * gachi + 0.1 ? 2 : 1;
     };
 
     let coreCopies = 0, engineCopies = 0, genericCopies = 0, weirdCopies = 0;
+
+    // テーマ核として積める最大枚数（禁止・制限の上限込み）。診断の充足度の分母に使う。
+    // 出張エンジンは分母に数えない（エンジンの投入は充足度を上げる側だけに効く）。
+    const coreMax = theme.cm.reduce((s, id) => s + capFor(data, id), 0);
 
     // 出張エンジン（まとまりとガチさがある時だけ、予算内）
     const coreBudget = Math.round(lerp(10, 33, cohesion));
@@ -132,7 +157,7 @@
     const addExtra = (id, want) => {
       if (extraTotal >= 15 || want <= 0) return 0;
       const cur = extra.get(id) || 0;
-      const n = Math.min(want, CAP - cur, 15 - extraTotal);
+      const n = Math.min(want, capFor(data, id) - cur, 15 - extraTotal);
       if (n <= 0) return 0;
       extra.set(id, cur + n);
       extraTotal += n;
@@ -169,10 +194,13 @@
     while (extraTotal < 15 && gi < exWeirdPool.length) exWeird += addExtra(exWeirdPool[gi++], 1);
 
     /* ---------- 診断 ---------- */
-    const coreShare = (coreCopies + engineCopies) / 40;
-    const genShare = genericCopies / 40;
+    // 汎用枠（手札誘発などの定番汎用）はガチ構築でも普通に入るので、枚数で薄めない。
+    // 核の充足度は「そのテーマで積める最大枚数（制限込み）」と実績的な核枠26枚の
+    // 小さい方を分母にするため、小さいテーマでも核が揃えばテーマのガチ度まで届く。
+    const coreTotal = coreCopies + engineCopies;
+    const coreSat = Math.min(1, coreTotal / Math.max(1, Math.min(26, coreMax)));
     const weirdShare = weirdCopies / 40;
-    let score = theme.g * (0.3 + 0.7 * coreShare) + genShare * 14 - weirdShare * 48 - romance * weirdShare * 12;
+    let score = theme.g * (0.3 + 0.7 * coreSat) - weirdShare * 55 - romance * weirdShare * 12;
     score = Math.max(0, Math.min(100, Math.round(score)));
 
     const toList = (map) => [...map.entries()]
