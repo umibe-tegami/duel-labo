@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>デュエルラボ | Duel Lab</title>
-<meta name="description" content="ゲージ調整、テーマがっちゃんこ、テーマの派生（型）でデッキを生成する、非公式ファンツール（マスターデュエル現環境対応）">
+<meta name="description" content="ゲージ調整、テーマがっちゃんこ、テーマの派生（型）でデッキを生成する、非公式ファンツール（マスターデュエル現環境＋時代プリセット対応）">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -29,9 +29,11 @@
       <button class="seg" type="button" disabled>TCG <span class="soon" data-i18n="soon2">準備中</span></button>
     </div>
     <div class="seg-row">
-      <button class="seg active" type="button" data-i18n="era_now">現環境</button>
-      <button class="seg" type="button" disabled><span data-i18n="era_preset">時代プリセット</span> <span class="soon" data-i18n="soon3">準備中</span></button>
+      <button class="seg active" id="era-current-btn" type="button" data-i18n="era_now">現環境</button>
+      <button class="seg" id="era-preset-btn" type="button" disabled><span data-i18n="era_preset">時代プリセット</span></button>
     </div>
+    <div id="era-list" class="era-list hidden"></div>
+    <div id="era-info" class="era-info hidden"></div>
   </section>
 
   <section class="panel" aria-label="mode">
@@ -132,7 +134,7 @@
   </section>
 
   <footer>
-    <p data-i18n="note_ban">※禁止・制限は現行のマスターデュエルリスト（2026年11月5日発効）に対応しています。禁止カードは生成されず、制限カードは1枚・準制限カードは2枚までです。</p>
+    <p id="note-ban" data-i18n="note_ban">※禁止・制限は現行のマスターデュエルリスト（2026年11月5日発効）に対応しています。禁止カードは生成されず、制限カードは1枚・準制限カードは2枚までです。</p>
     <p data-i18n="note_db">カード名をタップすると公式カードデータベース（遊戯王ニューロン）で詳細を確認できます。</p>
   </footer>
 </main>

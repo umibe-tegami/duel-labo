@@ -8,6 +8,9 @@ tagline: "ゲージで趣向を調整して、デッキを自動生成する実�
 unofficial: "非公式ファンツールです。マスターデュエル（現環境）対応。カードのイラストは使用していません。",
 format: "フォーマット", soon: "準備中", soon2: "準備中", soon3: "準備中",
 era_now: "現環境", era_preset: "時代プリセット",
+era_info_top: "この時代の顔",
+era_info_line: (era) => `プール ${era.poolCount}枚 ／ 禁止・制限は ${era.banEffective} 発効（禁止 ${era.banCounts.forbidden} ／ 制限 ${era.banCounts.limited} ／ 準制限 ${era.banCounts.semi}）`,
+note_ban_era: (name, date) => `※禁止・制限は「${name}」のリスト（${date}発効）に対応しています。禁止カードは生成されず、制限カードは1枚・準制限カードは2枚までです。`,
 mode: "構築方式", mode_gauge: "ゲージで組む", mode_mix: "テーマがっちゃんこ", mode_theme: "テーマで組む",
 theme_title: "テーマで組む",
 theme_note: "テーマを1つ選ぶと、そのテーマの派生（型）が表示されます。型を選んで生成してください。テーマごとに、作れる型だけが出ます。",
@@ -64,6 +67,9 @@ tagline: "Tune the gauges, generate a deck. A little laboratory for deck ideas."
 unofficial: "Unofficial fan tool for Yu-Gi-Oh! Master Duel (current format). No card artwork is used.",
 format: "Format", soon: "Soon", soon2: "Soon", soon3: "Soon",
 era_now: "Current", era_preset: "Era presets",
+era_info_top: "Faces of the era",
+era_info_line: (era) => `Pool: ${era.poolCount} cards / Banlist effective ${era.banEffective} (Forbidden ${era.banCounts.forbidden} / Limited ${era.banCounts.limited} / Semi-Limited ${era.banCounts.semi})`,
+note_ban_era: (name, date) => `* Built to the "${name}" banlist (effective ${date}): forbidden cards never appear, limited cards cap at 1 copy, semi-limited at 2.`,
 mode: "Build mode", mode_gauge: "Gauges", mode_mix: "Theme Mashup", mode_theme: "Single Theme",
 theme_title: "Build One Theme",
 theme_note: "Pick a theme and its variants (build types) appear. Choose a variant to generate. Only variants the data can actually build are shown.",
@@ -118,7 +124,12 @@ comments: [
 };
 
 let lang = "ja";
-let data = null;
+let data = null;           // 現在有効なデータビュー（現環境 or 時代）
+let baseData = null;       // data.json（現環境）
+let erasDoc = null;        // eras.json（時代プリセット）
+const eraViews = {};       // era id -> 時代ビュー（キャッシュ）
+let currentEraId = null;   // null = 現環境
+let eraListOpen = false;
 let lastResult = null;
 let lastSim = null;
 let mode = "gauge";
@@ -142,6 +153,112 @@ return theme.en;
 function themeById(id) {
 return data ? data.themes.find((t) => t.id === id) : null;
 }
+
+/* ---------- 時代プリセット ---------- */
+function eraById(id) {
+return erasDoc ? erasDoc.eras.find((e) => e.id === id) : null;
+}
+function eraName(era) {
+if (!era) return "";
+return lang === "ja" ? (era.nameJa || era.nameEn) : era.nameEn;
+}
+function eraPeriod(era) {
+const [sy, sm] = era.start.split("-").map(Number);
+const [ey, em] = era.end.split("-").map(Number);
+if (lang === "ja") {
+if (sy === ey && sm === em) return sy + "年" + sm + "月";
+if (sy === ey) return sy + "年" + sm + "〜" + em + "月";
+return sy + "年" + sm + "月〜" + ey + "年" + em + "月";
+}
+const fmt = (y, m) => y + "-" + String(m).padStart(2, "0");
+return sy === ey && sm === em ? fmt(sy, sm) : fmt(sy, sm) + " – " + fmt(ey, em);
+}
+function eraView(era) {
+// 時代ビュー: カードは data.json 優先で補完をマージし、テーマ・プール・
+// 禁止制限を時代の3点セットに差し替える。生成エンジンは同じ形で受ける。
+if (!eraViews[era.id]) {
+eraViews[era.id] = {
+meta: baseData.meta,
+cards: Object.assign({}, erasDoc.cards, baseData.cards),
+themes: era.themes,
+genMain: era.genMain, genExtra: era.genExtra,
+weirdMain: era.weirdMain, weirdExtra: era.weirdExtra,
+ban: era.ban,
+};
+}
+return eraViews[era.id];
+}
+function updateBanNote() {
+if (!baseData) return;
+const t = I18N[lang];
+const era = currentEraId ? eraById(currentEraId) : null;
+$("note-ban").textContent = era ? t.note_ban_era(eraName(era), era.banEffective) : t.note_ban;
+}
+function renderEraInfo() {
+const wrap = $("era-info");
+const era = currentEraId ? eraById(currentEraId) : null;
+wrap.innerHTML = "";
+if (!era) { wrap.classList.add("hidden"); return; }
+const t = I18N[lang];
+wrap.classList.remove("hidden");
+const title = document.createElement("p");
+title.className = "era-info-title";
+title.textContent = eraName(era) + "（" + eraPeriod(era) + "）";
+const meta = document.createElement("p");
+meta.className = "era-info-meta";
+meta.textContent = t.era_info_line(era);
+const top = document.createElement("p");
+top.className = "era-info-top";
+const tops = era.themes.slice().sort((a, b) => b.g - a.g).slice(0, 3)
+.map((th) => themeName(th) + (th.share != null ? " " + th.share + "%" : ""))
+.join(" ／ ");
+top.textContent = t.era_info_top + ": " + tops;
+wrap.append(title, meta, top);
+}
+function renderEraUI() {
+$("era-current-btn").classList.toggle("active", !currentEraId);
+$("era-preset-btn").classList.toggle("active", !!currentEraId);
+$("era-list").classList.toggle("hidden", !(eraListOpen || currentEraId));
+const list = $("era-list");
+list.innerHTML = "";
+if (erasDoc) {
+for (const era of erasDoc.eras) {
+const btn = document.createElement("button");
+btn.type = "button";
+btn.className = "era-item" + (currentEraId === era.id ? " selected" : "");
+const nameEl = document.createElement("span");
+nameEl.className = "era-item-name";
+nameEl.textContent = eraName(era);
+const periodEl = document.createElement("span");
+periodEl.className = "era-item-period";
+periodEl.textContent = eraPeriod(era);
+btn.append(nameEl, periodEl);
+btn.addEventListener("click", () => setEra(era.id));
+list.appendChild(btn);
+}
+}
+renderEraInfo();
+}
+function setEra(eraId) {
+if (eraId && !eraById(eraId)) return;
+currentEraId = eraId || null;
+data = currentEraId ? eraView(eraById(currentEraId)) : baseData;
+// 時代が変わったら選択と結果はリセットする
+selectedThemes.length = 0;
+singleThemeId = null;
+singleVariant = null;
+lastResult = null;
+lastSim = null;
+$("result").classList.add("hidden");
+renderEraUI();
+renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants();
+updateBanNote();
+}
+$("era-current-btn").addEventListener("click", () => { eraListOpen = false; setEra(null); });
+$("era-preset-btn").addEventListener("click", () => {
+eraListOpen = !eraListOpen;
+renderEraUI();
+});
 
 /* 出張エンジン等のアーキタイプ名の表示。
  * テーマとして存在するアーキタイプはテーマ名を使い、それ以外は下の対応表、
@@ -205,6 +322,8 @@ $("lang-ja").classList.toggle("active", lang === "ja");
 $("lang-en").classList.toggle("active", lang === "en");
 document.documentElement.lang = lang === "ja"? "ja": "en";
 if (data) { renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants(); }
+if (erasDoc) renderEraUI();
+updateBanNote();
 if (lastResult) renderResult(lastResult);
 }
 
@@ -605,6 +724,11 @@ $("copy-done").classList.remove("hidden");
 
 fetch("data.json")
 .then((res) => res.json())
-.then((d) => { data = d; renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants(); })
+.then((d) => { baseData = d; data = d; renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants(); updateBanNote(); })
 .catch(() => { $("generate").textContent = "data load error"; });
+
+fetch("eras.json")
+.then((res) => res.json())
+.then((d) => { erasDoc = d; $("era-preset-btn").disabled = false; renderEraUI(); })
+.catch(() => { /* 時代データが読めない場合は現環境のみで動作する */ });
 })();
