@@ -208,7 +208,9 @@
       .sort((a, b) => b.n - a.n || a.id - b.id);
 
     return {
+      mode: "gauge",
       theme: { id: theme.id, en: theme.en, ja: theme.ja, g: theme.g },
+      coreIds: theme.cm.slice(),
       main: toList(main), extra: toList(extra),
       stats: {
         core: coreCopies + engineCopies, generic: genericCopies, weird: weirdCopies,
@@ -218,7 +220,181 @@
     };
   }
 
-  const api = { generate, mulberry32 };
+  /* ---------- がっちゃんこ（テーマ複合）生成 ----------
+   * ユーザーが選んだ2〜3テーマの核を、配分ウェイトに応じて減量して合体させる。
+   * 残りは汎用で埋め、エクストラも各テーマの核から合体させる。
+   * 同名上限はゲージ方式と同じく現行の禁止・制限に従う。 */
+  function generateMix(data, themeIds, weights, seed) {
+    const rng = mulberry32(seed == null ? (Math.random() * 2 ** 31) | 0 : seed);
+    const themes = (themeIds || [])
+      .map((id) => data.themes.find((t) => t.id === id))
+      .filter(Boolean);
+    if (!themes.length) return null;
+    const ws = themes.map((_, i) => Math.max(1, (weights && weights[i]) || 1));
+    const wsum = ws.reduce((a, b) => a + b, 0);
+    const shares = ws.map((w) => w / wsum);
+    const mixCopies = () => (rng() < 0.6 ? 3 : 2);
+
+    /* ----- メイン 40枚 ----- */
+    const main = new Map();
+    let mainTotal = 0;
+    const addMain = (id, want) => {
+      if (mainTotal >= 40 || want <= 0) return 0;
+      const cur = main.get(id) || 0;
+      const n = Math.min(want, capFor(data, id) - cur, 40 - mainTotal);
+      if (n <= 0) return 0;
+      main.set(id, cur + n);
+      mainTotal += n;
+      return n;
+    };
+
+    const CORE_TARGET = 30;
+    const themeCounts = themes.map(() => 0);
+    let coreTotal = 0;
+    const fillCore = (allocs, target) => {
+      themes.forEach((t, i) => {
+        for (const id of shuffled(t.cm, rng)) {
+          if (themeCounts[i] >= allocs[i] || coreTotal >= target || mainTotal >= 40) break;
+          const want = Math.min(mixCopies(), allocs[i] - themeCounts[i], target - coreTotal);
+          const n = addMain(id, want);
+          themeCounts[i] += n;
+          coreTotal += n;
+        }
+      });
+    };
+    const baseAllocs = shares.map((s) => Math.max(4, Math.round(CORE_TARGET * s)));
+    fillCore(baseAllocs, CORE_TARGET);
+    // 小さいテーマで枠が余ったら他のテーマへ回し、核の総量を確保する
+    fillCore(baseAllocs.map((a) => a + CORE_TARGET), CORE_TARGET);
+
+    // 汎用（選択テーマの汎用＋全体汎用）
+    let genericCopies = 0;
+    const genPool = shuffled(
+      [...new Set([...themes.flatMap((t) => t.gm || []), ...data.genMain])], rng);
+    for (const id of genPool) {
+      if (mainTotal >= 40) break;
+      genericCopies += addMain(id, mixCopies());
+    }
+    // 最終手段：核の積み増し → 奇妙さプール
+    let weirdCopies = 0;
+    if (mainTotal < 40) fillCore(baseAllocs.map(() => 99), 40);
+    const wpool = shuffled(data.weirdMain, rng);
+    let fi = 0;
+    while (mainTotal < 40 && fi < wpool.length) weirdCopies += addMain(wpool[fi++], 1);
+
+    /* ----- エクストラ 15枚 ----- */
+    const extra = new Map();
+    let extraTotal = 0;
+    const addExtra = (id, want) => {
+      if (extraTotal >= 15 || want <= 0) return 0;
+      const cur = extra.get(id) || 0;
+      const n = Math.min(want, capFor(data, id) - cur, 15 - extraTotal);
+      if (n <= 0) return 0;
+      extra.set(id, cur + n);
+      extraTotal += n;
+      return n;
+    };
+    const EX_CORE_TARGET = 11;
+    let exCoreTotal = 0;
+    themes.forEach((t, i) => {
+      const alloc = Math.round(EX_CORE_TARGET * shares[i]);
+      let added = 0;
+      for (const id of shuffled(t.cx || [], rng)) {
+        if (added >= alloc || extraTotal >= 15) break;
+        added += addExtra(id, rng() < 0.2 ? 2 : 1);
+      }
+      exCoreTotal += added;
+    });
+    let exGeneric = 0;
+    const exGenPool = shuffled(
+      [...new Set([...data.genExtra, ...data.themes.flatMap((t) => t.cx || [])])], rng);
+    for (const id of exGenPool) {
+      if (extraTotal >= 15) break;
+      exGeneric += addExtra(id, 1);
+    }
+    let exWeird = 0;
+    const exW = shuffled(data.weirdExtra, rng);
+    let gi = 0;
+    while (extraTotal < 15 && gi < exW.length) exWeird += addExtra(exW[gi++], 1);
+
+    /* ----- 診断（ゲージ方式と同じ考え方：核の充足度×テーマのガチ度加重平均） ----- */
+    const coreMaxCombined = themes.reduce(
+      (s, t) => s + t.cm.reduce((a, id) => a + capFor(data, id), 0), 0);
+    const coreSat = Math.min(1, coreTotal / Math.max(1, Math.min(30, coreMaxCombined)));
+    const wG = coreTotal > 0
+      ? themes.reduce((s, t, i) => s + t.g * themeCounts[i], 0) / coreTotal
+      : themes.reduce((s, t) => s + t.g, 0) / themes.length;
+    let score = wG * (0.3 + 0.7 * coreSat) - (weirdCopies / 40) * 55;
+    score = Math.max(0, Math.min(100, Math.round(score)));
+
+    const toList = (map) => [...map.entries()]
+      .map(([id, n]) => ({ id: Number(id), n }))
+      .sort((a, b) => b.n - a.n || a.id - b.id);
+
+    return {
+      mode: "mix",
+      theme: { id: themes[0].id, en: themes[0].en, ja: themes[0].ja, g: themes[0].g },
+      themes: themes.map((t, i) => ({
+        id: t.id, en: t.en, ja: t.ja, g: t.g, copies: themeCounts[i],
+      })),
+      coreIds: [...new Set(themes.flatMap((t) => t.cm))],
+      main: toList(main), extra: toList(extra),
+      stats: {
+        core: coreTotal, generic: genericCopies, weird: weirdCopies,
+        themeCounts: themes.map((t, i) => ({ id: t.id, n: themeCounts[i] })),
+        exCore: exCoreTotal, exGeneric, exWeird,
+      },
+      score,
+    };
+  }
+
+  /* ---------- 初手シミュレーション ----------
+   * 初動率 = 初手5枚にテーマ核カード（coreIds）が1枚以上来る確率。
+   * 事故率 = 核が1枚も来ない確率。多数回ドローの実測で出す。 */
+  function expandMain(mainList) {
+    const arr = [];
+    for (const c of mainList) for (let i = 0; i < c.n; i++) arr.push(c.id);
+    return arr;
+  }
+
+  function drawHand(mainList, seed) {
+    const rng = mulberry32(seed == null ? (Math.random() * 2 ** 31) | 0 : seed);
+    const deck = expandMain(mainList);
+    const k = Math.min(5, deck.length);
+    for (let i = 0; i < k; i++) {
+      const j = i + Math.floor(rng() * (deck.length - i));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    return deck.slice(0, k);
+  }
+
+  function simulate(mainList, coreIds, trials, seed) {
+    const n = trials || 1000;
+    const rng = mulberry32(seed == null ? (Math.random() * 2 ** 31) | 0 : seed);
+    const coreSet = new Set(coreIds || []);
+    const base = expandMain(mainList);
+    const coreCopies = base.reduce((s, id) => s + (coreSet.has(id) ? 1 : 0), 0);
+    let starter = 0;
+    for (let t = 0; t < n; t++) {
+      const deck = base.slice();
+      let hit = false;
+      const k = Math.min(5, deck.length);
+      for (let i = 0; i < k; i++) {
+        const j = i + Math.floor(rng() * (deck.length - i));
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+        if (coreSet.has(deck[i])) hit = true;
+      }
+      if (hit) starter++;
+    }
+    return {
+      trials: n,
+      coreCopies,
+      starterRate: Math.round((starter / n) * 1000) / 10,
+      brickRate: Math.round(((n - starter) / n) * 1000) / 10,
+    };
+  }
+
+  const api = { generate, generateMix, drawHand, simulate, mulberry32 };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.DuelGen = api;
 })(typeof window !== "undefined" ? window : globalThis);

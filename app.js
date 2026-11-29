@@ -8,6 +8,7 @@ tagline: "ゲージで趣向を調整して、デッキを自動生成する実�
 unofficial: "非公式ファンツールです。マスターデュエル（現環境）対応。カードのイラストは使用していません。",
 format: "フォーマット", soon: "準備中", soon2: "準備中", soon3: "準備中",
 era_now: "現環境", era_preset: "時代プリセット",
+mode: "構築方式", mode_gauge: "ゲージで組む", mode_mix: "テーマがっちゃんこ",
 gauges: "ゲージ",
 g_weird: "奇妙さ", g_weird_l: "まとも", g_weird_r: "混沌",
 g_gachi: "ネタ ↔ ガチ", g_gachi_l: "ネタ", g_gachi_r: "ガチ",
@@ -17,10 +18,23 @@ generate: "デッキを生成", diagnosis: "診断", theme: "テーマ",
 neta: "ネタ", gachi: "ガチ",
 main_deck: "メインデッキ", extra_deck: "エクストラデッキ",
 copy: "結果をコピー", copied: "コピーしました",
+mix_title: "テーマがっちゃんこ",
+mix_note: "テーマを2〜3個選ぶと、それぞれの核を合体させたデッキを組みます。配分はスライダーで調整できます（既定は均等）。",
+mix_search_ph: "テーマ名で検索（日本語／英語）",
+mix_warn: "テーマを2つ以上選んでください",
+mix_max: "テーマは3つまでです",
+mix_weight: "配分",
+generate_mix: "がっちゃんこ生成",
+sim_title: "初手シミュレーション", redraw: "引き直す",
 note_ban: "※禁止・制限は現行のマスターデュエルリスト（2026年11月5日発効）に対応しています。禁止カードは生成されず、制限カードは1枚・準制限カードは2枚までです。",
 note_db: "カード名をタップすると公式カードデータベース（遊戯王ニューロン）で詳細を確認できます。",
 frame: { M: "モンスター", S: "魔法", T: "罠", X: "エクストラ"},
 breakdown: (s) => `核 ${s.core}枚 ／ 汎用 ${s.generic}枚 ／ テーマ外 ${s.weird}枚`,
+breakdown_mix: (parts, s) =>
+  parts.map((p) => `${p.name} ${p.n}枚`).join(" ／ ") +
+  (s.generic ? ` ／ 汎用 ${s.generic}枚` : "") +
+  (s.weird ? ` ／ その他 ${s.weird}枚` : ""),
+sim_line: (s) => `初動率 ${s.starter}% ／ 事故率 ${s.brick}%（テーマ核 ${s.coreCopies}枚・${s.trials}回試行）`,
 score_label: (n) => `ガチ度 ${n}`,
 comments: [
 "伝説級のネタデッキ。ロマンが溢れている。",
@@ -35,6 +49,7 @@ tagline: "Tune the gauges, generate a deck. A little laboratory for deck ideas."
 unofficial: "Unofficial fan tool for Yu-Gi-Oh! Master Duel (current format). No card artwork is used.",
 format: "Format", soon: "Soon", soon2: "Soon", soon3: "Soon",
 era_now: "Current", era_preset: "Era presets",
+mode: "Build mode", mode_gauge: "Gauges", mode_mix: "Theme Mashup",
 gauges: "Gauges",
 g_weird: "Weirdness", g_weird_l: "Sane", g_weird_r: "Chaos",
 g_gachi: "Joke ↔ Serious", g_gachi_l: "Joke", g_gachi_r: "Serious",
@@ -44,10 +59,23 @@ generate: "Generate Deck", diagnosis: "Diagnosis", theme: "Theme",
 neta: "Joke", gachi: "Serious",
 main_deck: "Main Deck", extra_deck: "Extra Deck",
 copy: "Copy result", copied: "Copied!",
+mix_title: "Theme Mashup",
+mix_note: "Pick 2-3 themes and the lab fuses their cores into one deck. Adjust each theme's share with the sliders (equal by default).",
+mix_search_ph: "Search themes (Japanese / English)",
+mix_warn: "Pick at least 2 themes",
+mix_max: "Up to 3 themes",
+mix_weight: "Share",
+generate_mix: "Mash them up",
+sim_title: "Opening Hand Sim", redraw: "Draw again",
 note_ban: "* Built to the current Master Duel banlist (effective Nov 5, 2026): forbidden cards never appear, limited cards cap at 1 copy, semi-limited at 2.",
 note_db: "Tap a card name to open it in the official card database (Yu-Gi-Oh! Neuron).",
 frame: { M: "Monster", S: "Spell", T: "Trap", X: "Extra"},
 breakdown: (s) => `Core ${s.core} / Staples ${s.generic} / Off-theme ${s.weird}`,
+breakdown_mix: (parts, s) =>
+  parts.map((p) => `${p.name} x${p.n}`).join(" / ") +
+  (s.generic ? ` / Staples x${s.generic}` : "") +
+  (s.weird ? ` / Other x${s.weird}` : ""),
+sim_line: (s) => `Starter rate ${s.starter}% / Brick rate ${s.brick}% (${s.coreCopies} theme-core cards, ${s.trials} draws)`,
 score_label: (n) => `Seriousness ${n}`,
 comments: [
 "A legendary joke deck. Pure romance.",
@@ -62,6 +90,10 @@ comments: [
 let lang = "ja";
 let data = null;
 let lastResult = null;
+let lastSim = null;
+let mode = "gauge";
+const selectedThemes = []; // theme ids, in selection order (max 3)
+const themeWeights = {};   // theme id -> weight slider value (default 50)
 
 const $ = (id) => document.getElementById(id);
 const gauges = { weird: $("g-weird"), gachi: $("g-gachi"), cohesion: $("g-cohesion"), romance: $("g-romance")};
@@ -75,6 +107,9 @@ function themeName(theme) {
 if (lang === "ja") return theme.ja || theme.en;
 return theme.en;
 }
+function themeById(id) {
+return data ? data.themes.find((t) => t.id === id) : null;
+}
 function dbUrl(card) {
 if (!card.k) return null;
 return "https://www.db.yugioh-card.com/yugiohdb/card_search.action?ope=2&cid=" +
@@ -87,9 +122,14 @@ document.querySelectorAll("[data-i18n]").forEach((el) => {
 const key = el.getAttribute("data-i18n");
 if (typeof t[key] === "string") el.textContent = t[key];
 });
+document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+const key = el.getAttribute("data-i18n-ph");
+if (typeof t[key] === "string") el.placeholder = t[key];
+});
 $("lang-ja").classList.toggle("active", lang === "ja");
 $("lang-en").classList.toggle("active", lang === "en");
 document.documentElement.lang = lang === "ja"? "ja": "en";
+if (data) { renderThemeList(); renderSelected(); }
 if (lastResult) renderResult(lastResult);
 }
 
@@ -135,34 +175,79 @@ ul.appendChild(li);
 }
 }
 
+/* ---------- シミュレーション表示 ---------- */
+function deckSeed(r) {
+// デッキ内容から決定的なシードを作る（言語切替で再描画しても確率がぶれないように）
+const s = JSON.stringify(r.main) + "|" + JSON.stringify(r.extra);
+let h = 2166136261;
+for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+return h >>> 0;
+}
+function runSim(r) {
+lastSim = DuelGen.simulate(r.main, r.coreIds, 1000, deckSeed(r));
+$("d-sim").textContent = I18N[lang].sim_line({
+starter: lastSim.starterRate, brick: lastSim.brickRate,
+coreCopies: lastSim.coreCopies, trials: lastSim.trials,
+});
+drawNewHand();
+}
+function drawNewHand() {
+if (!lastResult) return;
+const hand = DuelGen.drawHand(lastResult.main);
+const counts = new Map();
+for (const id of hand) counts.set(id, (counts.get(id) || 0) + 1);
+renderList($("hand-list"), [...counts.entries()].map(([id, n]) => ({ id, n })));
+}
+
 function renderResult(r) {
 const t = I18N[lang];
 lastResult = r;
 $("result").classList.remove("hidden");
+if (r.mode === "mix" && r.themes) {
+$("d-theme").textContent = r.themes.map((th) => themeName(th)).join(" ＋ ");
+} else {
 const theme = data.themes.find((x) => x.id === r.theme.id);
 $("d-theme").textContent = themeName(theme || r.theme);
+}
 $("d-score").textContent = t.score_label(r.score);
 $("meter-marker").style.left = r.score + "%";
 $("meter-fill").style.transform = "scaleX(" + (1 - r.score / 100) + ")";
 const band = r.score >= 80? 4: r.score >= 60? 3: r.score >= 40? 2: r.score >= 20? 1: 0;
 $("d-comment").textContent = t.comments[band];
+if (r.stats.themeCounts) {
+const parts = r.stats.themeCounts
+.filter((tc) => tc.n > 0)
+.map((tc) => ({ name: themeName(themeById(tc.id) || { ja: tc.id, en: tc.id }), n: tc.n }));
+$("d-breakdown").textContent = t.breakdown_mix(parts, r.stats);
+} else {
 $("d-breakdown").textContent = t.breakdown(r.stats);
+}
 const mainTotal = r.main.reduce((s, c) => s + c.n, 0);
 const extraTotal = r.extra.reduce((s, c) => s + c.n, 0);
 $("main-count").textContent = "(" + mainTotal + ")";
 $("extra-count").textContent = "(" + extraTotal + ")";
 renderList($("main-list"), r.main);
 renderList($("extra-list"), r.extra);
+runSim(r);
 $("copy-done").classList.add("hidden");
 }
 
 function summaryText(r) {
 const t = I18N[lang];
-const theme = data.themes.find((x) => x.id === r.theme.id);
 const lines = [];
+let themeLabel;
+if (r.mode === "mix" && r.themes) themeLabel = r.themes.map((th) => themeName(th)).join(" + ");
+else {
+const theme = data.themes.find((x) => x.id === r.theme.id);
+themeLabel = themeName(theme || r.theme);
+}
 lines.push((lang === "ja"? "": "[Duel Lab] ") +
-t.theme + ": " + themeName(theme || r.theme) + " / " + t.score_label(r.score));
+t.theme + ": " + themeLabel + " / " + t.score_label(r.score));
 lines.push(t.comments[r.score >= 80? 4: r.score >= 60? 3: r.score >= 40? 2: r.score >= 20? 1: 0]);
+if (lastSim) lines.push(t.sim_line({
+starter: lastSim.starterRate, brick: lastSim.brickRate,
+coreCopies: lastSim.coreCopies, trials: lastSim.trials,
+}));
 const dump = (title, list) => {
 lines.push("■ " + title);
 for (const item of list) {
@@ -176,6 +261,110 @@ lines.push("#デュエルラボ #DuelLab");
 return lines.join("\n");
 }
 
+/* ---------- 構築方式の切り替え ---------- */
+function setMode(next) {
+mode = next;
+$("mode-gauge-btn").classList.toggle("active", mode === "gauge");
+$("mode-mix-btn").classList.toggle("active", mode === "mix");
+$("panel-gauge").classList.toggle("hidden", mode !== "gauge");
+$("panel-mix").classList.toggle("hidden", mode !== "mix");
+}
+$("mode-gauge-btn").addEventListener("click", () => setMode("gauge"));
+$("mode-mix-btn").addEventListener("click", () => setMode("mix"));
+
+/* ---------- がっちゃんこ：テーマ選択 ---------- */
+function renderThemeList() {
+if (!data) return;
+const q = ($("theme-search").value || "").trim().toLowerCase();
+const list = $("theme-list");
+list.innerHTML = "";
+const sorted = data.themes.slice().sort((a, b) => b.g - a.g || themeName(a).localeCompare(themeName(b)));
+for (const theme of sorted) {
+const name = themeName(theme);
+if (q && !name.toLowerCase().includes(q) && !theme.en.toLowerCase().includes(q)) continue;
+const btn = document.createElement("button");
+btn.type = "button";
+btn.className = "theme-item" + (selectedThemes.includes(theme.id) ? " selected" : "");
+const nameEl = document.createElement("span");
+nameEl.className = "theme-item-name";
+nameEl.textContent = name;
+const gEl = document.createElement("span");
+gEl.className = "theme-item-g";
+gEl.textContent = I18N[lang].score_label(theme.g);
+btn.append(nameEl, gEl);
+btn.addEventListener("click", () => toggleTheme(theme.id));
+list.appendChild(btn);
+}
+}
+function toggleTheme(id) {
+const i = selectedThemes.indexOf(id);
+if (i >= 0) {
+selectedThemes.splice(i, 1);
+} else {
+if (selectedThemes.length >= 3) {
+$("mix-warn").textContent = I18N[lang].mix_max;
+$("mix-warn").classList.remove("hidden");
+return;
+}
+selectedThemes.push(id);
+if (themeWeights[id] == null) themeWeights[id] = 50;
+}
+renderThemeList();
+renderSelected();
+}
+function sharePercents() {
+const sum = selectedThemes.reduce((s, id) => s + (themeWeights[id] || 50), 0) || 1;
+return selectedThemes.map((id) => Math.round(((themeWeights[id] || 50) / sum) * 100));
+}
+function renderSelected() {
+const t = I18N[lang];
+const wrap = $("theme-selected");
+wrap.innerHTML = "";
+const shares = sharePercents();
+selectedThemes.forEach((id, idx) => {
+const theme = themeById(id);
+if (!theme) return;
+const row = document.createElement("div");
+row.className = "selected-row";
+const nameEl = document.createElement("span");
+nameEl.className = "selected-name";
+nameEl.textContent = themeName(theme);
+const slider = document.createElement("input");
+slider.type = "range";
+slider.min = "5"; slider.max = "100"; slider.step = "5";
+slider.value = String(themeWeights[id] || 50);
+slider.setAttribute("aria-label", t.mix_weight + ": " + themeName(theme));
+slider.addEventListener("input", () => {
+themeWeights[id] = Number(slider.value);
+const sh = sharePercents();
+wrap.querySelectorAll(".selected-share").forEach((el, j) => {
+el.textContent = sh[j] + "%";
+});
+});
+const shareEl = document.createElement("span");
+shareEl.className = "selected-share";
+shareEl.textContent = shares[idx] + "%";
+const rm = document.createElement("button");
+rm.type = "button";
+rm.className = "selected-remove";
+rm.textContent = "×";
+rm.setAttribute("aria-label", "remove");
+rm.addEventListener("click", () => toggleTheme(id));
+row.append(nameEl, slider, shareEl, rm);
+wrap.appendChild(row);
+});
+const enough = selectedThemes.length >= 2;
+$("generate-mix").disabled = !enough;
+if (enough) {
+$("mix-warn").classList.add("hidden");
+} else {
+$("mix-warn").textContent = t.mix_warn;
+$("mix-warn").classList.remove("hidden");
+}
+}
+$("theme-search").addEventListener("input", renderThemeList);
+
+/* ---------- 生成 ---------- */
 for (const key of Object.keys(gauges)) {
 gauges[key].addEventListener("input", () => { gaugeVals[key].textContent = gauges[key].value;});
 }
@@ -192,6 +381,17 @@ const r = DuelGen.generate(data, g);
 renderResult(r);
 $("result").scrollIntoView({ behavior: "smooth", block: "start"});
 });
+
+$("generate-mix").addEventListener("click", () => {
+if (!data || selectedThemes.length < 2) return;
+const weights = selectedThemes.map((id) => themeWeights[id] || 50);
+const r = DuelGen.generateMix(data, selectedThemes.slice(), weights);
+if (!r) return;
+renderResult(r);
+$("result").scrollIntoView({ behavior: "smooth", block: "start"});
+});
+
+$("redraw").addEventListener("click", drawNewHand);
 
 $("copy").addEventListener("click", async () => {
 if (!lastResult) return;
@@ -211,6 +411,6 @@ $("copy-done").classList.remove("hidden");
 
 fetch("data.json")
 .then((res) => res.json())
-.then((d) => { data = d;})
-.catch(() => { $("generate").textContent = "data load error";});
+.then((d) => { data = d; renderThemeList(); renderSelected(); })
+.catch(() => { $("generate").textContent = "data load error"; });
 })();

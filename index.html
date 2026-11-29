@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>デュエルラボ | Duel Lab</title>
-<meta name="description" content="ゲージで趣向を調整してデッキを生成する、非公式ファンツール（マスターデュエル現環境対応）">
+<meta name="description" content="ゲージ調整とテーマがっちゃんこでデッキを生成する、非公式ファンツール（マスターデュエル現環境対応）">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -34,7 +34,15 @@
     </div>
   </section>
 
-  <section class="panel" aria-label="gauges">
+  <section class="panel" aria-label="mode">
+    <h2 data-i18n="mode">構築方式</h2>
+    <div class="seg-row">
+      <button class="seg active" id="mode-gauge-btn" type="button" data-i18n="mode_gauge">ゲージで組む</button>
+      <button class="seg" id="mode-mix-btn" type="button" data-i18n="mode_mix">テーマがっちゃんこ</button>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-gauge" aria-label="gauges">
     <h2 data-i18n="gauges">ゲージ</h2>
 
     <div class="gauge">
@@ -76,6 +84,16 @@
     <button id="generate" class="generate-btn" type="button" data-i18n="generate">デッキを生成</button>
   </section>
 
+  <section class="panel hidden" id="panel-mix" aria-label="mix">
+    <h2 data-i18n="mix_title">テーマがっちゃんこ</h2>
+    <p class="mix-note" data-i18n="mix_note">テーマを2〜3個選ぶと、それぞれの核を合体させたデッキを組みます。配分はスライダーで調整できます（既定は均等）。</p>
+    <input type="search" id="theme-search" data-i18n-ph="mix_search_ph" placeholder="テーマ名で検索（日本語／英語）" aria-label="theme search">
+    <div id="theme-selected" class="theme-selected"></div>
+    <div id="theme-list" class="theme-list"></div>
+    <p id="mix-warn" class="mix-warn" data-i18n="mix_warn">テーマを2つ以上選んでください</p>
+    <button id="generate-mix" class="generate-btn" type="button" data-i18n="generate_mix" disabled>がっちゃんこ生成</button>
+  </section>
+
   <section id="result" class="panel hidden" aria-label="result">
     <h2 data-i18n="diagnosis">診断</h2>
     <div class="diag-theme"><span data-i18n="theme">テーマ</span>: <strong id="d-theme"></strong></div>
@@ -85,11 +103,16 @@
     </div>
     <p id="d-comment" class="diag-comment"></p>
     <p id="d-breakdown" class="diag-breakdown"></p>
+    <p id="d-sim" class="diag-sim"></p>
 
     <h3><span data-i18n="main_deck">メインデッキ</span> <span class="count" id="main-count"></span></h3>
     <ul id="main-list" class="card-list"></ul>
     <h3><span data-i18n="extra_deck">エクストラデッキ</span> <span class="count" id="extra-count"></span></h3>
     <ul id="extra-list" class="card-list"></ul>
+
+    <h3 data-i18n="sim_title">初手シミュレーション</h3>
+    <ul id="hand-list" class="card-list"></ul>
+    <button id="redraw" class="redraw-btn" type="button" data-i18n="redraw">引き直す</button>
 
     <button id="copy" class="copy-btn" type="button" data-i18n="copy">結果をコピー</button>
     <p id="copy-done" class="copy-done hidden" data-i18n="copied">コピーしました</p>
