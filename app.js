@@ -319,6 +319,7 @@ switch (v.kind) {
 case "engine": return t.variant_engine(archetypeName(v.archetype));
 case "mixed": return t.variant_mixed(archetypeName(v.archetype));
 case "handtrap": return t.variant_handtrap;
+case "custom": return lang === "ja" ? (v.ja || v.en || "") : (v.en || v.ja || "");
 default: return t.variant_pure;
 }
 }
@@ -329,12 +330,14 @@ switch (v.kind) {
 case "engine": return t.variant_engine_desc(archetypeName(v.archetype));
 case "mixed": return t.variant_mixed_desc(tn, archetypeName(v.archetype));
 case "handtrap": return t.variant_handtrap_desc;
+case "custom": return (lang === "ja" ? v.dj : v.de) || "";
 default: return t.variant_pure_desc(tn);
 }
 }
 function sameVariant(a, b) {
 return !!a && !!b && a.kind === b.kind &&
-a.engineIndex === b.engineIndex && a.archetype === b.archetype;
+a.engineIndex === b.engineIndex && a.archetype === b.archetype &&
+a.index === b.index;
 }
 function dbUrl(card) {
 if (!card.k) return null;
@@ -756,7 +759,7 @@ ta.remove();
 $("copy-done").classList.remove("hidden");
 });
 
-const APP_VER = "20261130-2";
+const APP_VER = "20261130-3";
 function fetchJson(url, retries) {
 return fetch(url + "?v=" + APP_VER, retries < 2 ? { cache: "reload" } : undefined)
 .then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })

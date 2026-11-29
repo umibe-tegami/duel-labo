@@ -99,7 +99,12 @@
     });
     const split = splitCore(data, theme);
     if (split.isComposite) out.push({ kind: "mixed", archetype: split.sub.archetype });
-    out.push({ kind: "handtrap" });
+    // カスタム型（テーマ固有の実在する組み方。データ側の cv をそのまま型にする）
+    (theme.cv || []).forEach((v, i) => {
+      out.push({ kind: "custom", index: i, ja: v.ja, en: v.en, dj: v.dj, de: v.de });
+    });
+    // 誘発多め型はテーマごとに無効化できる（dv に "handtrap" を含むテーマは出さない）
+    if (!(theme.dv || []).includes("handtrap")) out.push({ kind: "handtrap" });
     return out;
   }
 
@@ -409,6 +414,16 @@
         recipe = {
           variant: { kind: "handtrap" },
           engineMode: "off", coreBudget: 20, genericBias: "handtrap",
+        };
+        break;
+      }
+      case "custom": {
+        const cv = (theme.cv || [])[variant.index];
+        if (!cv) return null;
+        gauges = { weird: 0, gachi: 90, cohesion: 100, romance: 10 };
+        recipe = {
+          variant: { kind: "custom", index: variant.index, ja: cv.ja, en: cv.en, dj: cv.dj, de: cv.de },
+          engineMode: "off", coreIds: cv.cm, coreExtraIds: cv.cx,
         };
         break;
       }
