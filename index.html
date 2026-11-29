@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>デュエルラボ | Duel Lab</title>
+<meta name="description" content="ゲージで趣向を調整してデッキを生成する、非公式ファンツール（マスターデュエル現環境対応）">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="header-row">
+    <h1>デュエルラボ</h1>
+    <div class="lang-toggle" role="group" aria-label="Language">
+      <button id="lang-ja" class="lang-btn active" type="button">日本語</button>
+      <button id="lang-en" class="lang-btn" type="button">EN</button>
+    </div>
+  </div>
+  <p class="tagline" data-i18n="tagline">ゲージで趣向を調整して、デッキを自動生成する実験室。</p>
+  <p class="unofficial" data-i18n="unofficial">非公式ファンツールです。マスターデュエル（現環境）対応。カードのイラストは使用していません。</p>
+</header>
+
+<main>
+  <section class="panel" aria-label="format">
+    <h2 data-i18n="format">フォーマット</h2>
+    <div class="seg-row">
+      <button class="seg active" type="button">Master Duel</button>
+      <button class="seg" type="button" disabled>OCG <span class="soon" data-i18n="soon">準備中</span></button>
+      <button class="seg" type="button" disabled>TCG <span class="soon" data-i18n="soon2">準備中</span></button>
+    </div>
+    <div class="seg-row">
+      <button class="seg active" type="button" data-i18n="era_now">現環境</button>
+      <button class="seg" type="button" disabled><span data-i18n="era_preset">時代プリセット</span> <span class="soon" data-i18n="soon3">準備中</span></button>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="gauges">
+    <h2 data-i18n="gauges">ゲージ</h2>
+
+    <div class="gauge">
+      <div class="gauge-head">
+        <label for="g-weird" data-i18n="g_weird">奇妙さ</label>
+        <span class="gauge-val" id="v-weird">50</span>
+      </div>
+      <input type="range" id="g-weird" min="0" max="100" value="50">
+      <div class="gauge-ends"><span data-i18n="g_weird_l">まとも</span><span data-i18n="g_weird_r">混沌</span></div>
+    </div>
+
+    <div class="gauge">
+      <div class="gauge-head">
+        <label for="g-gachi" data-i18n="g_gachi">ネタ ↔ ガチ</label>
+        <span class="gauge-val" id="v-gachi">50</span>
+      </div>
+      <input type="range" id="g-gachi" min="0" max="100" value="50">
+      <div class="gauge-ends"><span data-i18n="g_gachi_l">ネタ</span><span data-i18n="g_gachi_r">ガチ</span></div>
+    </div>
+
+    <div class="gauge">
+      <div class="gauge-head">
+        <label for="g-cohesion" data-i18n="g_cohesion">テーマのまとまり</label>
+        <span class="gauge-val" id="v-cohesion">60</span>
+      </div>
+      <input type="range" id="g-cohesion" min="0" max="100" value="60">
+      <div class="gauge-ends"><span data-i18n="g_cohesion_l">寄せ集め</span><span data-i18n="g_cohesion_r">純構築</span></div>
+    </div>
+
+    <div class="gauge">
+      <div class="gauge-head">
+        <label for="g-romance" data-i18n="g_romance">ロマン度</label>
+        <span class="gauge-val" id="v-romance">30</span>
+      </div>
+      <input type="range" id="g-romance" min="0" max="100" value="30">
+      <div class="gauge-ends"><span data-i18n="g_romance_l">実用</span><span data-i18n="g_romance_r">ロマン</span></div>
+    </div>
+
+    <button id="generate" class="generate-btn" type="button" data-i18n="generate">デッキを生成</button>
+  </section>
+
+  <section id="result" class="panel hidden" aria-label="result">
+    <h2 data-i18n="diagnosis">診断</h2>
+    <div class="diag-theme"><span data-i18n="theme">テーマ</span>: <strong id="d-theme"></strong></div>
+    <div class="meter-wrap">
+      <div class="meter"><div id="meter-fill"></div><div id="meter-marker"></div></div>
+      <div class="meter-ends"><span data-i18n="neta">ネタ</span><span id="d-score"></span><span data-i18n="gachi">ガチ</span></div>
+    </div>
+    <p id="d-comment" class="diag-comment"></p>
+    <p id="d-breakdown" class="diag-breakdown"></p>
+
+    <h3><span data-i18n="main_deck">メインデッキ</span> <span class="count" id="main-count"></span></h3>
+    <ul id="main-list" class="card-list"></ul>
+    <h3><span data-i18n="extra_deck">エクストラデッキ</span> <span class="count" id="extra-count"></span></h3>
+    <ul id="extra-list" class="card-list"></ul>
+
+    <button id="copy" class="copy-btn" type="button" data-i18n="copy">結果をコピー</button>
+    <p id="copy-done" class="copy-done hidden" data-i18n="copied">コピーしました</p>
+  </section>
+
+  <footer>
+    <p data-i18n="note_ban">※現行のマスターデュエル禁止・制限リストは未収録のため、同名カード3枚までの上限のみ守っています。テーマ核と汎用カードは実デッキの採用実績から選んでいます。</p>
+    <p data-i18n="note_db">カード名をタップすると公式カードデータベース（遊戯王ニューロン）で詳細を確認できます。</p>
+  </footer>
+</main>
+
+<script src="gen.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
