@@ -10,9 +10,19 @@ format: "フォーマット", soon: "準備中", soon2: "準備中", soon3: "準
 era_now: "現環境", era_preset: "時代プリセット",
 mode: "構築方式", mode_gauge: "ゲージで組む", mode_mix: "テーマがっちゃんこ", mode_theme: "テーマで組む",
 theme_title: "テーマで組む",
-theme_note: "テーマを1つ選んで固定し、下のゲージで組み方を調整します。ガチ＝そのテーマの組み方の本気度、まとまり＝純度（低いほど出張や他テーマが混ざります）。弱いテーマを本気で組む、といった遊びにどうぞ。",
+theme_note: "テーマを1つ選ぶと、そのテーマの派生（型）が表示されます。型を選んで生成してください。テーマごとに、作れる型だけが出ます。",
 theme_warn: "テーマを1つ選んでください",
-generate_theme: "このテーマで生成",
+generate_theme: "この型で生成",
+variant_title: "派生（型）",
+variant_pure: "純構築",
+variant_pure_desc: (theme) => `${theme}の核を上限まで積んだ、出張なしの形。`,
+variant_engine: (name) => `${name}出張型`,
+variant_engine_desc: (name) => `${name}エンジンを出張採用した形。`,
+variant_mixed: (name) => `${name}混合型`,
+variant_mixed_desc: (theme, name) => `${theme}に${name}を混ぜた複合構築。`,
+variant_handtrap: "誘発多め型",
+variant_handtrap_desc: "手札誘発を厚めに積んだ形。",
+ht_part: (n) => `誘発 ${n}枚`,
 comment_theme_weak: "弱いテーマの本気構築。格はテーマなりでも、組みは限界まで詰めてある。",
 gauges: "ゲージ",
 g_weird: "奇妙さ", g_weird_l: "まとも", g_weird_r: "混沌",
@@ -56,9 +66,19 @@ format: "Format", soon: "Soon", soon2: "Soon", soon3: "Soon",
 era_now: "Current", era_preset: "Era presets",
 mode: "Build mode", mode_gauge: "Gauges", mode_mix: "Theme Mashup", mode_theme: "Single Theme",
 theme_title: "Build One Theme",
-theme_note: "Lock in one theme, then tune how it's built with the gauges below. Seriousness = how hard the build tries with that theme; cohesion = purity (lower mixes in engines and other themes). Perfect for building a weak theme all-out.",
+theme_note: "Pick a theme and its variants (build types) appear. Choose a variant to generate. Only variants the data can actually build are shown.",
 theme_warn: "Pick a theme",
-generate_theme: "Build this theme",
+generate_theme: "Build this variant",
+variant_title: "Variants",
+variant_pure: "Pure Build",
+variant_pure_desc: (theme) => `The ${theme} core at full power, no engines splashed.`,
+variant_engine: (name) => `${name} Engine`,
+variant_engine_desc: (name) => `Built with a ${name} engine splashed in.`,
+variant_mixed: (name) => `${name} Mix`,
+variant_mixed_desc: (theme, name) => `A composite build: ${theme} mixed with ${name}.`,
+variant_handtrap: "Hand-Trap Heavy",
+variant_handtrap_desc: "Loaded with extra hand traps.",
+ht_part: (n) => `Hand traps x${n}`,
 comment_theme_weak: "A weak theme, built all-out. The ceiling is the theme's — the build itself is maxed.",
 gauges: "Gauges",
 g_weird: "Weirdness", g_weird_l: "Sane", g_weird_r: "Chaos",
@@ -102,7 +122,8 @@ let data = null;
 let lastResult = null;
 let lastSim = null;
 let mode = "gauge";
-let singleThemeId = null;  // テーマで組む: 固定するテーマ (未選択は null)
+let singleThemeId = null;  // テーマで組む: 選んだテーマ (未選択は null)
+let singleVariant = null;  // テーマで組む: 選んだ派生（型）のディスクリプタ
 const selectedThemes = []; // theme ids, in selection order (max 3)
 const themeWeights = {};   // theme id -> weight slider value (default 50)
 
@@ -120,6 +141,49 @@ return theme.en;
 }
 function themeById(id) {
 return data ? data.themes.find((t) => t.id === id) : null;
+}
+
+/* 出張エンジン等のアーキタイプ名の表示。
+ * テーマとして存在するアーキタイプはテーマ名を使い、それ以外は下の対応表、
+ * どちらも無ければ英語名のまま出す（カード名の日英フォールバックと同じ方針）。 */
+const ARCHETYPE_JA = {
+"Despia": "デスピア", "Atlantean": "海皇", "Bystial": "ビーステッド",
+"Dogmatika": "ドラグマ", "Springans": "スプリガンズ", "Kashtira": "クシャトリラ",
+"Fiendsmith": "デモンスミス", "Magistus": "マギストス", "Endymion": "エンディミオン",
+"Primite": "原石", "Sinful Spoils": "罪宝", "Infinitrack": "無限起動",
+"Rescue-ACE": "R-ACE", "Dododo": "ドドド", "Shining Sarcophagus": "光の黄金櫃",
+"Predap": "捕食植物", "Prophecy": "魔導",
+};
+function archetypeName(archEn) {
+if (!archEn) return "";
+const th = data ? data.themes.find((t) => t.en === archEn) : null;
+if (th) return themeName(th);
+if (lang === "ja" && ARCHETYPE_JA[archEn]) return ARCHETYPE_JA[archEn];
+return archEn;
+}
+function variantName(v) {
+const t = I18N[lang];
+if (!v) return "";
+switch (v.kind) {
+case "engine": return t.variant_engine(archetypeName(v.archetype));
+case "mixed": return t.variant_mixed(archetypeName(v.archetype));
+case "handtrap": return t.variant_handtrap;
+default: return t.variant_pure;
+}
+}
+function variantDesc(v, theme) {
+const t = I18N[lang];
+const tn = themeName(theme);
+switch (v.kind) {
+case "engine": return t.variant_engine_desc(archetypeName(v.archetype));
+case "mixed": return t.variant_mixed_desc(tn, archetypeName(v.archetype));
+case "handtrap": return t.variant_handtrap_desc;
+default: return t.variant_pure_desc(tn);
+}
+}
+function sameVariant(a, b) {
+return !!a && !!b && a.kind === b.kind &&
+a.engineIndex === b.engineIndex && a.archetype === b.archetype;
 }
 function dbUrl(card) {
 if (!card.k) return null;
@@ -140,8 +204,7 @@ if (typeof t[key] === "string") el.placeholder = t[key];
 $("lang-ja").classList.toggle("active", lang === "ja");
 $("lang-en").classList.toggle("active", lang === "en");
 document.documentElement.lang = lang === "ja"? "ja": "en";
-if (data) { renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); }
-refreshGenerateBtn();
+if (data) { renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants(); }
 if (lastResult) renderResult(lastResult);
 }
 
@@ -213,23 +276,28 @@ renderList($("hand-list"), [...counts.entries()].map(([id, n]) => ({ id, n })));
 
 function commentFor(r) {
 const t = I18N[lang];
-// テーマ固定で弱いテーマを限界まで組んだ場合は、スコア帯のコメントではなく
+// 弱いテーマを純構築で限界まで組んだ場合は、スコア帯のコメントではなく
 // 「弱いテーマの本気構築」と分かる専用コメントにする（スコア自体は格相応のまま）。
-if (r.mode === "theme" && r.sat >= 0.8 && r.theme.g < 40) return t.comment_theme_weak;
+const allOutPure = r.mode === "theme" ||
+(r.mode === "variant" && r.variant && r.variant.kind === "pure");
+if (allOutPure && r.sat >= 0.8 && r.theme.g < 40) return t.comment_theme_weak;
 const band = r.score >= 80? 4: r.score >= 60? 3: r.score >= 40? 2: r.score >= 20? 1: 0;
 return t.comments[band];
+}
+
+function resultThemeLabel(r) {
+if (r.mode === "mix" && r.themes) return r.themes.map((th) => themeName(th)).join(" ＋ ");
+const theme = data.themes.find((x) => x.id === r.theme.id);
+let label = themeName(theme || r.theme);
+if (r.mode === "variant" && r.variant) label += "（" + variantName(r.variant) + "）";
+return label;
 }
 
 function renderResult(r) {
 const t = I18N[lang];
 lastResult = r;
 $("result").classList.remove("hidden");
-if (r.mode === "mix" && r.themes) {
-$("d-theme").textContent = r.themes.map((th) => themeName(th)).join(" ＋ ");
-} else {
-const theme = data.themes.find((x) => x.id === r.theme.id);
-$("d-theme").textContent = themeName(theme || r.theme);
-}
+$("d-theme").textContent = resultThemeLabel(r);
 $("d-score").textContent = t.score_label(r.score);
 $("meter-marker").style.left = r.score + "%";
 $("meter-fill").style.transform = "scaleX(" + (1 - r.score / 100) + ")";
@@ -241,6 +309,9 @@ const parts = r.stats.themeCounts
 $("d-breakdown").textContent = t.breakdown_mix(parts, r.stats);
 } else {
 $("d-breakdown").textContent = t.breakdown(r.stats);
+}
+if (r.stats.handtrap) {
+$("d-breakdown").textContent += " ／ " + t.ht_part(r.stats.handtrap);
 }
 const mainTotal = r.main.reduce((s, c) => s + c.n, 0);
 const extraTotal = r.extra.reduce((s, c) => s + c.n, 0);
@@ -255,12 +326,7 @@ $("copy-done").classList.add("hidden");
 function summaryText(r) {
 const t = I18N[lang];
 const lines = [];
-let themeLabel;
-if (r.mode === "mix" && r.themes) themeLabel = r.themes.map((th) => themeName(th)).join(" + ");
-else {
-const theme = data.themes.find((x) => x.id === r.theme.id);
-themeLabel = themeName(theme || r.theme);
-}
+const themeLabel = resultThemeLabel(r);
 lines.push((lang === "ja"? "": "[Duel Lab] ") +
 t.theme + ": " + themeLabel + " / " + t.score_label(r.score));
 lines.push(commentFor(r));
@@ -282,21 +348,15 @@ return lines.join("\n");
 }
 
 /* ---------- 構築方式の切り替え ---------- */
-function refreshGenerateBtn() {
-const t = I18N[lang];
-$("generate").textContent = mode === "theme" ? t.generate_theme : t.generate;
-$("generate").disabled = mode === "theme" && !singleThemeId;
-}
 function setMode(next) {
 mode = next;
 $("mode-gauge-btn").classList.toggle("active", mode === "gauge");
 $("mode-mix-btn").classList.toggle("active", mode === "mix");
 $("mode-theme-btn").classList.toggle("active", mode === "theme");
-// ゲージパネルは「ゲージで組む」と「テーマで組む」で共用する
-$("panel-gauge").classList.toggle("hidden", mode === "mix");
+// パネルは方式ごとに独立（ゲージは「ゲージで組む」専用）
+$("panel-gauge").classList.toggle("hidden", mode !== "gauge");
 $("panel-mix").classList.toggle("hidden", mode !== "mix");
 $("panel-theme").classList.toggle("hidden", mode !== "theme");
-refreshGenerateBtn();
 }
 $("mode-gauge-btn").addEventListener("click", () => setMode("gauge"));
 $("mode-mix-btn").addEventListener("click", () => setMode("mix"));
@@ -328,9 +388,47 @@ list.appendChild(btn);
 }
 function pickSingleTheme(id) {
 singleThemeId = singleThemeId === id ? null : id;
+singleVariant = null; // テーマが変わったら型は選び直し（既定で純構築が入る）
 renderThemeList1();
 renderSelected1();
-refreshGenerateBtn();
+renderVariants();
+}
+
+/* ---------- テーマで組む：派生（型）の選択 ---------- */
+function refreshThemeGenerateBtn() {
+$("generate-theme").disabled = !(singleThemeId && singleVariant);
+}
+function renderVariants() {
+const wrap = $("variant-list");
+wrap.innerHTML = "";
+const theme = singleThemeId ? themeById(singleThemeId) : null;
+const variants = theme ? DuelGen.listVariants(data, theme.id) : [];
+if (!theme || !variants.length) {
+singleVariant = null;
+refreshThemeGenerateBtn();
+return;
+}
+if (!singleVariant || !variants.some((v) => sameVariant(v, singleVariant))) {
+singleVariant = variants[0]; // 既定は純構築
+}
+for (const v of variants) {
+const btn = document.createElement("button");
+btn.type = "button";
+btn.className = "variant-item" + (sameVariant(v, singleVariant) ? " selected" : "");
+const nameEl = document.createElement("span");
+nameEl.className = "variant-name";
+nameEl.textContent = variantName(v);
+const descEl = document.createElement("span");
+descEl.className = "variant-desc";
+descEl.textContent = variantDesc(v, theme);
+btn.append(nameEl, descEl);
+btn.addEventListener("click", () => {
+singleVariant = v;
+renderVariants();
+});
+wrap.appendChild(btn);
+}
+refreshThemeGenerateBtn();
 }
 function renderSelected1() {
 const t = I18N[lang];
@@ -464,13 +562,15 @@ const g = {
 weird: Number(gauges.weird.value), gachi: Number(gauges.gachi.value),
 cohesion: Number(gauges.cohesion.value), romance: Number(gauges.romance.value),
 };
-let r;
-if (mode === "theme") {
-if (!singleThemeId) return;
-r = DuelGen.generateTheme(data, singleThemeId, g);
-} else {
-r = DuelGen.generate(data, g);
-}
+const r = DuelGen.generate(data, g);
+if (!r) return;
+renderResult(r);
+$("result").scrollIntoView({ behavior: "smooth", block: "start"});
+});
+
+$("generate-theme").addEventListener("click", () => {
+if (!data || !singleThemeId || !singleVariant) return;
+const r = DuelGen.generateVariant(data, singleThemeId, singleVariant);
 if (!r) return;
 renderResult(r);
 $("result").scrollIntoView({ behavior: "smooth", block: "start"});
@@ -505,6 +605,6 @@ $("copy-done").classList.remove("hidden");
 
 fetch("data.json")
 .then((res) => res.json())
-.then((d) => { data = d; renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); })
+.then((d) => { data = d; renderThemeList(); renderSelected(); renderThemeList1(); renderSelected1(); renderVariants(); })
 .catch(() => { $("generate").textContent = "data load error"; });
 })();

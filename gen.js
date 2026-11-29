@@ -1,6 +1,7 @@
 /* デュエルラボ 生成エンジン
  * ゲージ(0-100): weird=奇妙さ / gachi=ネタ↔ガチ / cohesion=テーマのまとまり / romance=ロマン度
- * 方式: generate=ゲージで組む / generateMix=テーマがっちゃんこ / generateTheme=テーマで組む（テーマ固定＋ゲージ調整）
+ * 方式: generate=ゲージで組む / generateMix=テーマがっちゃんこ /
+ *       generateVariant=テーマで組む（テーマを1つ選び、そのテーマの派生＝型から生成）
  * ブラウザでは window.DuelGen、Nodeでは module.exports として使う。
  * 同名上限は現行MD禁止・制限（2026-11-05発効、data.ban）に従う:
  * 禁止0枚（プールから除外済み）/ 制限1枚 / 準制限2枚 / 無制限3枚。
@@ -36,6 +37,72 @@
     return a;
   }
 
+  // 手札誘発として扱うカード。deck_themes の汎用パッケージ
+  // hand_traps_and_staples_main のうち、手札から誘発する11種のパスコード。
+  // パスコードは安定した識別子なので、ここに固定して使う。
+  const HAND_TRAP_IDS = new Set([
+    23434538, 14558127, 42141493, 84192580, 94145021, 59438930,
+    97268402, 10045474, 52038441, 73642296, 27204311,
+  ]);
+
+  // テーマ核をアーキタイプ別に分ける。第2アーキタイプが「3種以上・核全体の2割以上」を
+  // 占めるテーマは複合テーマとみなす（例：烙印＝Branded＋Despia、水精鱗・海皇＝Mermail＋Atlantean）。
+  // アーキタイプ不明のカードは主アーキタイプ側に含める。
+  function splitCore(data, theme) {
+    const byArch = new Map();
+    const noArch = [];
+    for (const id of theme.cm) {
+      const a = data.cards[id] && data.cards[id].a;
+      if (!a) { noArch.push(id); continue; }
+      if (!byArch.has(a)) byArch.set(a, []);
+      byArch.get(a).push(id);
+    }
+    const ranked = [...byArch.entries()].sort((x, y) => y[1].length - x[1].length);
+    const main = ranked.length ? ranked[0] : [null, []];
+    let sub = null;
+    if (ranked.length >= 2) {
+      const cand = ranked[1];
+      if (cand[1].length >= 3 && cand[1].length / Math.max(1, theme.cm.length) >= 0.2) {
+        sub = { archetype: cand[0], ids: cand[1] };
+      }
+    }
+    return {
+      mainArchetype: main[0],
+      mainIds: main[1].concat(noArch),
+      sub,
+      isComposite: !!sub,
+    };
+  }
+
+  // 出張エンジン1パッケージの代表アーキタイプ（収録カードのアーキタイプは基本全枚一致。
+  // 混在する場合は最頻のもの）。
+  function engineArchetypeOf(data, pkg) {
+    const cnt = new Map();
+    for (const id of pkg) {
+      const a = data.cards[id] && data.cards[id].a;
+      if (a) cnt.set(a, (cnt.get(a) || 0) + 1);
+    }
+    let best = null, bestN = 0;
+    for (const [a, n] of cnt) if (n > bestN) { best = a; bestN = n; }
+    return best;
+  }
+
+  // 「テーマで組む」の派生（型）の一覧。そのテーマで実際に作れる型だけを返す。
+  // 純構築 → 出張型（エンジン別）→ 混合型（複合テーマのみ）→ 誘発多め型 の順。
+  function listVariants(data, themeId) {
+    const theme = (data.themes || []).find((t) => t.id === themeId);
+    if (!theme) return [];
+    const out = [{ kind: "pure" }];
+    (theme.en_packages || []).forEach((pkg, i) => {
+      const archetype = engineArchetypeOf(data, pkg);
+      if (archetype) out.push({ kind: "engine", engineIndex: i, archetype });
+    });
+    const split = splitCore(data, theme);
+    if (split.isComposite) out.push({ kind: "mixed", archetype: split.sub.archetype });
+    out.push({ kind: "handtrap" });
+    return out;
+  }
+
   function pickWeightedTheme(themes, target, rng) {
     // 極端側では選出プール自体を帯で絞る。
     // ガチ100（最上域）: ティア1相当（ガチ度90以上）だけ。中位は混ざらない。
@@ -66,18 +133,27 @@
     return pool[pool.length - 1];
   }
 
-  function generate(data, gauges, seed, fixedThemeId) {
+  // opts: { fixedThemeId, recipe }
+  // recipe（型のレシピ）: { variant, coreIds, coreExtraIds, engineMode: "off"|"force",
+  //   engineIndex, coreBudget, genericBias: "handtrap" }
+  // レシピが無い場合は従来どおりゲージだけで動く（ゲージ方式／テーマ固定の旧経路）。
+  function generate(data, gauges, seed, opts) {
+    opts = opts || {};
+    const fixedThemeId = opts.fixedThemeId || null;
+    const recipe = opts.recipe || null;
     const rng = mulberry32(seed == null ? (Math.random() * 2 ** 31) | 0 : seed);
     const cards = data.cards;
     const weird = gauges.weird / 100, gachi = gauges.gachi / 100;
     const cohesion = gauges.cohesion / 100, romance = gauges.romance / 100;
 
-    // テーマ固定モード（generateTheme）では選出を固定テーマに差し替える。
+    // テーマ固定モードでは選出を固定テーマに差し替える。
     // それ以外のパイプラインはゲージ方式と完全に共用する。
     const fixedTheme = fixedThemeId
       ? data.themes.find((t) => t.id === fixedThemeId)
       : null;
     const theme = fixedTheme || pickWeightedTheme(data.themes, gauges.gachi, rng);
+    // レシピで核が差し替えられている場合（複合テーマの純構築など）はそちらを使う。
+    const coreList = recipe && recipe.coreIds ? recipe.coreIds : theme.cm;
 
     /* ---------- メインデッキ 40枚 ---------- */
     const main = new Map(); // id -> copies
@@ -104,33 +180,46 @@
 
     // テーマ核として積める最大枚数（禁止・制限の上限込み）。診断の充足度の分母に使う。
     // 出張エンジンは分母に数えない（エンジンの投入は充足度を上げる側だけに効く）。
-    const coreMax = theme.cm.reduce((s, id) => s + capFor(data, id), 0);
+    const coreMax = coreList.reduce((s, id) => s + capFor(data, id), 0);
 
-    // 出張エンジン（まとまりとガチさがある時だけ、予算内）
-    // テーマ固定モードでは「純度」の裏返しとして、まとまりが低いほど入る確率を上げる。
-    // さらにテーマ固定モードでは、核の予算自体をガチ度で絞る（組み方の本気度）。
+    // 核の予算。レシピ指定があればそれを優先する。
+    // テーマ固定（旧経路）では、核の予算自体をガチ度で絞る（組み方の本気度）。
     // 緩く組むと核の充足度が下がり、診断スコアもテーマの格から下がっていく。
     const coreBudgetBase = Math.round(lerp(10, 33, cohesion));
-    const coreBudget = fixedTheme
-      ? Math.max(4, Math.round(coreBudgetBase * lerp(0.4, 1, gachi)))
-      : coreBudgetBase;
-    const engineOk = fixedTheme
-      ? rng() < Math.max(0, 0.9 - cohesion)
-      : cohesion > 0.25 && rng() < 0.75;
-    if (theme.en_packages && theme.en_packages.length && engineOk) {
-      const pkg = theme.en_packages[Math.floor(rng() * theme.en_packages.length)];
-      for (const id of pkg) engineCopies += addMain(id, copiesFor(false));
+    const coreBudget = recipe && recipe.coreBudget != null
+      ? recipe.coreBudget
+      : fixedTheme
+        ? Math.max(4, Math.round(coreBudgetBase * lerp(0.4, 1, gachi)))
+        : coreBudgetBase;
+    // 出張エンジン。レシピでは「入れない」か「指定パッケージを必ず入れる」かを決め打ちする。
+    // 従来経路では、まとまりとガチさがある時だけ確率で入る
+    // （テーマ固定の旧経路では「純度」の裏返しとして、まとまりが低いほど確率が上がる）。
+    let enginePkg = null;
+    if (recipe) {
+      if (recipe.engineMode === "force") {
+        enginePkg = (theme.en_packages || [])[recipe.engineIndex] || null;
+      }
+    } else if (theme.en_packages && theme.en_packages.length) {
+      const engineOk = fixedTheme
+        ? rng() < Math.max(0, 0.9 - cohesion)
+        : cohesion > 0.25 && rng() < 0.75;
+      if (engineOk) {
+        enginePkg = theme.en_packages[Math.floor(rng() * theme.en_packages.length)];
+      }
+    }
+    if (enginePkg) {
+      for (const id of enginePkg) engineCopies += addMain(id, copiesFor(false));
     }
     // テーマ核
-    for (const id of shuffled(theme.cm, rng)) {
+    for (const id of shuffled(coreList, rng)) {
       if (coreCopies + engineCopies >= coreBudget) break;
       coreCopies += addMain(id, copiesFor(true));
     }
 
-    // テーマ固定モードのみ：まとまりが低いほど他テーマの核が混ざる（混ぜ物枠）。
-    // 純構築（まとまり100）では一切混ざらない。表示上は「テーマ外」に合算する。
+    // テーマ固定の旧経路のみ：まとまりが低いほど他テーマの核が混ざる（混ぜ物枠）。
+    // レシピ経路（型）では混ぜ物は使わない（混合は「混合型」が担当する）。
     let splashCopies = 0;
-    if (fixedTheme) {
+    if (fixedTheme && !recipe) {
       const splashTarget = Math.round((1 - cohesion) * 14);
       if (splashTarget > 0) {
         const others = shuffled(data.themes.filter((t) => t.id !== theme.id), rng);
@@ -162,7 +251,19 @@
     }
 
     // 汎用（テーマ別汎用＋全体汎用）
-    const genPool = shuffled([...new Set([...(theme.gm || []), ...data.genMain])], rng);
+    // レシピが「誘発多め」の場合は、手札誘発を先に上限まで厚く積んでから通常の汎用で埋める。
+    let handtrapCopies = 0;
+    const genPoolAll = [...new Set([...(theme.gm || []), ...data.genMain])];
+    if (recipe && recipe.genericBias === "handtrap") {
+      const htPool = shuffled(genPoolAll.filter((id) => HAND_TRAP_IDS.has(id)), rng);
+      for (const id of htPool) {
+        if (mainTotal >= 40) break;
+        const n = addMain(id, 3);
+        genericCopies += n;
+        handtrapCopies += n;
+      }
+    }
+    const genPool = shuffled(genPoolAll, rng);
     for (const id of genPool) {
       if (mainTotal >= 40) break;
       genericCopies += addMain(id, copiesFor(true));
@@ -197,7 +298,9 @@
     };
     let exCore = 0, exGeneric = 0, exWeird = 0;
     const exCoreBudget = Math.round(lerp(1, 10, cohesion));
-    for (const id of shuffled(theme.cx || [], rng)) {
+    // レシピでエクストラ核が差し替えられている場合（複合テーマの純構築）はそちらを使う。
+    const exCoreList = recipe && recipe.coreExtraIds ? recipe.coreExtraIds : (theme.cx || []);
+    for (const id of shuffled(exCoreList, rng)) {
       if (exCore >= exCoreBudget) break;
       exCore += addExtra(id, gachi > 0.6 && rng() < 0.4 ? 2 : 1);
     }
@@ -243,33 +346,87 @@
       .sort((a, b) => b.n - a.n || a.id - b.id);
 
     return {
-      mode: fixedTheme ? "theme" : "gauge",
+      mode: recipe ? "variant" : fixedTheme ? "theme" : "gauge",
+      variant: recipe ? recipe.variant : null,
       theme: { id: theme.id, en: theme.en, ja: theme.ja, g: theme.g },
-      coreIds: theme.cm.slice(),
+      coreIds: coreList.slice(),
       main: toList(main), extra: toList(extra),
       sat: coreSat,
       stats: {
         core: coreCopies + engineCopies, generic: genericCopies,
         weird: weirdCopies + splashCopies, splash: splashCopies,
+        handtrap: handtrapCopies,
         exCore, exGeneric, exWeird,
       },
       score,
     };
   }
 
-  /* ---------- テーマで組む（テーマ固定＋ゲージ調整） ----------
-   * テーマ選出だけを固定に差し替え、残りはゲージ方式のパイプラインを共用する。
-   * ゲージの効き方（テーマ固定の文脈）:
-   *   ネタ↔ガチ = そのテーマの組み方の本気度（核の積み方・充足度に効く。テーマ自体の格は変えない）
-   *   まとまり   = 純度（高いほど純構築、低いほど出張エンジンと他テーマの混ざりが増える）
-   *   奇妙さ     = テーマ外の飛び道具（従来どおり）
-   *   ロマン度   = 大型モンスター寄りの選択（従来どおり）
-   * 診断スコアは theme.g（テーマの格）が上限になる式のため、弱いテーマを
-   * 本気で組んでもスコアは格相応にしかならず、強いテーマを緩く組めば下がる。 */
+  /* ---------- テーマ固定＋ゲージ調整（旧経路・互換のため残置） ----------
+   * 現在のUIは generateVariant（型方式）に移行済み。 */
   function generateTheme(data, themeId, gauges, seed) {
     const theme = (data.themes || []).find((t) => t.id === themeId);
     if (!theme) return null;
-    return generate(data, gauges, seed, themeId);
+    return generate(data, gauges, seed, { fixedThemeId: themeId });
+  }
+
+  /* ---------- テーマで組む（派生＝型から生成） ----------
+   * テーマを1つ選び、listVariants が返す型のレシピで生成する。ゲージは使わず、
+   * 型ごとに内部の調整値（レシピ）を決め打ちして既存パイプラインに渡す。
+   *   純構築     : 核を上限まで、出張なし。複合テーマでは主アーキタイプのみの核にする
+   *   出張型     : 指定の出張エンジンを必ず入れる
+   *   混合型     : 複合テーマの核を丸ごと使う（主＋副アーキタイプ）
+   *   誘発多め型 : 核の枠を少し空け、手札誘発を上限まで厚く積む
+   * 診断スコアは theme.g（テーマの格）が上限の式のままなので、弱いテーマの型は
+   * 格相応のスコアになる（正直さは維持）。 */
+  function generateVariant(data, themeId, variant, seed) {
+    const theme = (data.themes || []).find((t) => t.id === themeId);
+    if (!theme || !variant) return null;
+    const split = splitCore(data, theme);
+    let gauges, recipe;
+    switch (variant.kind) {
+      case "engine": {
+        const pkg = (theme.en_packages || [])[variant.engineIndex];
+        if (!pkg) return null;
+        gauges = { weird: 5, gachi: 85, cohesion: 85, romance: 10 };
+        recipe = {
+          variant: { kind: "engine", engineIndex: variant.engineIndex, archetype: engineArchetypeOf(data, pkg) },
+          engineMode: "force", engineIndex: variant.engineIndex,
+        };
+        break;
+      }
+      case "mixed": {
+        if (!split.isComposite) return null;
+        gauges = { weird: 5, gachi: 85, cohesion: 90, romance: 10 };
+        recipe = {
+          variant: { kind: "mixed", archetype: split.sub.archetype },
+          engineMode: "off",
+        };
+        break;
+      }
+      case "handtrap": {
+        gauges = { weird: 0, gachi: 85, cohesion: 90, romance: 5 };
+        recipe = {
+          variant: { kind: "handtrap" },
+          engineMode: "off", coreBudget: 20, genericBias: "handtrap",
+        };
+        break;
+      }
+      case "pure":
+      default: {
+        gauges = { weird: 0, gachi: 95, cohesion: 100, romance: 10 };
+        recipe = { variant: { kind: "pure" }, engineMode: "off" };
+        if (split.isComposite) {
+          recipe.coreIds = split.mainIds;
+          recipe.coreExtraIds = (theme.cx || []).filter((id) => {
+            const a = data.cards[id] && data.cards[id].a;
+            return !a || a === split.mainArchetype;
+          });
+        }
+        break;
+      }
+    }
+    return generate(data, gauges, seed, { fixedThemeId: themeId, recipe });
   }
 
   /* ---------- がっちゃんこ（テーマ複合）生成 ----------
@@ -446,7 +603,7 @@
     };
   }
 
-  const api = { generate, generateMix, generateTheme, drawHand, simulate, mulberry32 };
+  const api = { generate, generateMix, generateTheme, generateVariant, listVariants, drawHand, simulate, mulberry32 };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.DuelGen = api;
 })(typeof window !== "undefined" ? window : globalThis);

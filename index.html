@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>デュエルラボ | Duel Lab</title>
-<meta name="description" content="ゲージ調整とテーマがっちゃんこでデッキを生成する、非公式ファンツール（マスターデュエル現環境対応）">
+<meta name="description" content="ゲージ調整、テーマがっちゃんこ、テーマの派生（型）でデッキを生成する、非公式ファンツール（マスターデュエル現環境対応）">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -45,11 +45,14 @@
 
   <section class="panel hidden" id="panel-theme" aria-label="theme-pick">
     <h2 data-i18n="theme_title">テーマで組む</h2>
-    <p class="mix-note" data-i18n="theme_note">テーマを1つ選んで固定し、下のゲージで組み方を調整します。ガチ＝そのテーマの組み方の本気度、まとまり＝純度（低いほど出張や他テーマが混ざります）。弱いテーマを本気で組む、といった遊びにどうぞ。</p>
+    <p class="mix-note" data-i18n="theme_note">テーマを1つ選ぶと、そのテーマの派生（型）が表示されます。型を選んで生成してください。</p>
     <input type="search" id="theme-search-1" data-i18n-ph="mix_search_ph" placeholder="テーマ名で検索（日本語／英語）" aria-label="theme search">
     <div id="theme-selected-1" class="theme-selected"></div>
     <div id="theme-list-1" class="theme-list"></div>
     <p id="theme-warn" class="mix-warn" data-i18n="theme_warn">テーマを1つ選んでください</p>
+    <h3 data-i18n="variant_title">派生（型）</h3>
+    <div id="variant-list" class="variant-list"></div>
+    <button id="generate-theme" class="generate-btn" type="button" data-i18n="generate_theme" disabled>この型で生成</button>
   </section>
 
   <section class="panel" id="panel-gauge" aria-label="gauges">
@@ -91,7 +94,7 @@
       <div class="gauge-ends"><span data-i18n="g_romance_l">実用</span><span data-i18n="g_romance_r">ロマン</span></div>
     </div>
 
-    <button id="generate" class="generate-btn" type="button">デッキを生成</button>
+    <button id="generate" class="generate-btn" type="button" data-i18n="generate">デッキを生成</button>
   </section>
 
   <section class="panel hidden" id="panel-mix" aria-label="mix">
